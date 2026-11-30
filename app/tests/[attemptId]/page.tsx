@@ -14,6 +14,7 @@ import { SubmitDialog }    from '../../../features/tests/SubmitDialog'
 import { useEngineStore }  from '../../../features/tests/useTestStore'
 import type { TestQuestion, AnswerMap, TestAttemptRow } from '../../../features/tests/types'
 import { track } from '../../../lib/analytics'
+import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate'
 import 'katex/dist/katex.min.css'
 
 // ─── Q_SELECT (no correct_option / solution — hidden until submit) ─────────────
@@ -171,7 +172,7 @@ export default function TestEnginePage() {
   const autosave = useCallback(async (qid: string) => {
     const entry = answersRef.current[qid]
     if (!entry) return
-    await supabase.from('test_answers').upsert(
+    const { error: upsertErr } = await supabase.from('test_answers').upsert(
       {
         attempt_id:         attemptId,
         question_id:        qid,
@@ -182,6 +183,9 @@ export default function TestEnginePage() {
       },
       { onConflict: 'attempt_id,question_id' },
     )
+    if (!upsertErr && (entry.q_status === 'answered' || entry.q_status === 'marked_answered') && entry.selected_option) {
+      notifyAttemptRecorded()
+    }
   }, [attemptId])
 
   const scheduleAutosave = useCallback((qid: string) => {
@@ -282,6 +286,7 @@ export default function TestEnginePage() {
         body: JSON.stringify({ attemptId, answers: answersRef.current }),
       })
       if (!res.ok) throw new Error('Submit failed')
+      notifyAttemptRecorded()
       // Track test completed
       track('test_completed', {
         feature: testFeatureRef.current,

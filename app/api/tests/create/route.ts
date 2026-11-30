@@ -39,30 +39,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Incomplete config' }, { status: 400 })
     }
 
-    // Free tier limit: 1 custom test per day. Rookie Pass required for additional tests.
-    const todayMidnight = new Date()
-    todayMidnight.setHours(0, 0, 0, 0)
-    const { count: customTestsToday } = await supabaseAdmin
-      .from('test_attempts')
-      .select('*', { count: 'exact', head: true })
+    // Custom tests are a paid feature — an active Rookie Pass is required.
+    const { data: ent } = await supabaseAdmin
+      .from('entitlements')
+      .select('access_until')
       .eq('user_id', userId)
-      .gte('created_at', todayMidnight.toISOString())
+      .gt('access_until', new Date().toISOString())
+      .limit(1)
+      .maybeSingle()
 
-    if ((customTestsToday ?? 0) >= 1) {
-      const { data: ent } = await supabaseAdmin
-        .from('entitlements')
-        .select('access_until')
-        .eq('user_id', userId)
-        .gt('access_until', new Date().toISOString())
-        .limit(1)
-        .maybeSingle()
-
-      if (!ent) {
-        return NextResponse.json(
-          { error: 'Daily free custom test limit reached. Rookie Pass required for unlimited tests.' },
-          { status: 403 }
-        )
-      }
+    if (!ent) {
+      return NextResponse.json(
+        { error: 'Rookie Pass required to create custom tests.' },
+        { status: 403 }
+      )
     }
 
     // ── Build question IDs server-side ────────────────────────────────────────

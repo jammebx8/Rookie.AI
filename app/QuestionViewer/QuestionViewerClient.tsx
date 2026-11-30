@@ -26,7 +26,7 @@ import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
 import RookiePassModal from './RookiePassModal'
 import { useBuyPass } from '@/components/rookie/sale'
-import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate'
+import { isPhoneGateOpen, notifyAttemptRecorded, recordSolvedQuestion } from '@/components/rookie/GlobalPhoneGate'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 const FREE_DAILY_ATTEMPTS_LIMIT = 5
@@ -530,9 +530,16 @@ function SimilarQuestionCard({
       setSelectedOption(opt)
       setPendingOption(null)
       postAnswerMeta(correct)
+      recordSolvedQuestion(q.question_id, {
+        correct,
+        timeSec: Math.max(0, Math.floor((Date.now() - questionStartTime.current) / 1000)),
+        chapter: q.chapter || chapterTitle,
+        subject: q.subject || subjectName,
+        imageKey,
+      })
       setSolutionRequested(true)
       setSolutionLoading(false)
-      onOpenPassModal?.()
+      if (!isPhoneGateOpen()) onOpenPassModal?.()
       return
     }
 
@@ -545,6 +552,13 @@ function SimilarQuestionCard({
     setSelectedOption(opt)
     setPendingOption(null)
     postAnswerMeta(correct)
+    recordSolvedQuestion(q.question_id, {
+      correct,
+      timeSec: Math.max(0, Math.floor((Date.now() - questionStartTime.current) / 1000)),
+      chapter: q.chapter || chapterTitle,
+      subject: q.subject || subjectName,
+      imageKey,
+    })
 
     // ── Track similar question attempt ──────────────────────────────────────
     track('similar_attempted', {
@@ -583,9 +597,16 @@ function SimilarQuestionCard({
       setSelectedOption('INTEGER')
       setPendingOption(null)
       postAnswerMeta(correct)
+      recordSolvedQuestion(q.question_id, {
+        correct,
+        timeSec: Math.max(0, Math.floor((Date.now() - questionStartTime.current) / 1000)),
+        chapter: q.chapter || chapterTitle,
+        subject: q.subject || subjectName,
+        imageKey,
+      })
       setSolutionRequested(true)
       setSolutionLoading(false)
-      onOpenPassModal?.()
+      if (!isPhoneGateOpen()) onOpenPassModal?.()
       return
     }
 
@@ -599,6 +620,13 @@ function SimilarQuestionCard({
     setSelectedOption('INTEGER')
     setPendingOption(null)
     postAnswerMeta(correct)
+    recordSolvedQuestion(q.question_id, {
+      correct,
+      timeSec: Math.max(0, Math.floor((Date.now() - questionStartTime.current) / 1000)),
+      chapter: q.chapter || chapterTitle,
+      subject: q.subject || subjectName,
+      imageKey,
+    })
 
     // ── Track similar integer attempt ─────────────────────────────────────
     track('similar_attempted', {
@@ -1074,6 +1102,7 @@ export default function QuestionViewerClient() {
   // Auto-popup after daily limit reaches: show the Rookie Pass modal once instead of
   // opening checkout directly. Subsequent unlock button clicks trigger Razorpay checkout.
   const handleOpenPassModalForLimit = useCallback(() => {
+    if (isPhoneGateOpen()) return
     if (!hasPassModalShownToday(userId)) {
       markPassModalShownToday(userId)
       setShowPassModal(true)
@@ -1081,6 +1110,7 @@ export default function QuestionViewerClient() {
   }, [userId])
 
   const handleOpenPassModalAfterFive = useCallback(() => {
+    if (isPhoneGateOpen()) return
     if (!hasPassModalShownToday(userId)) {
       markPassModalShownToday(userId)
       setShowPassModal(true)

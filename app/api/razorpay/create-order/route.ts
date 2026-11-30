@@ -86,7 +86,16 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // 3. Standard price ₹399 (39900 paise)
+      // 3. Check 24h welcome sale for new signups (< 24 hours old) -> ₹299 (29900 paise)
+      if (!custom_price_paise && user.created_at) {
+        const signupMs = new Date(user.created_at).getTime()
+        const elapsedMs = now.getTime() - signupMs
+        if (!Number.isNaN(signupMs) && elapsedMs >= 0 && elapsedMs < 24 * 3600 * 1000) {
+          custom_price_paise = 29900
+        }
+      }
+
+      // 4. Standard price ₹399 (39900 paise)
       if (!custom_price_paise) {
         custom_price_paise = 39900
       }

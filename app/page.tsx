@@ -40,7 +40,7 @@ const EXAMS: ExamMeta[] = [
 const PASS_PRICE = sale.price;
 const PASS_PER_MONTH = salePerMonth;
 
-const PLAN_FREE = ['Daily free PYQs + AI solutions', '1 custom test a day', 'Streaks, coins & leaderboard'];
+const PLAN_FREE = ['Daily free PYQs + AI solutions', '1 free full PYQ mock paper', 'Streaks, coins & leaderboard'];
 const PLAN_PASS = ['Every JEE Main & Advanced PYQ', 'Unlimited AI solutions', 'Unlimited custom & mock tests'];
 
 type Testimonial = { q: string; n: string; m: string; t: string; photo?: string | null };

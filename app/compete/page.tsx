@@ -9,6 +9,8 @@ import { CompeteCountdown } from './_parts/CompeteCountdown';
 import { CompeteBattle } from './_parts/CompeteBattle';
 import { CompeteResult } from './_parts/CompeteResult';
 import { track } from '@/lib/analytics';
+import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
+import { Toaster } from '@/components/rookie/toast';
 import {
   getCompeteUserStats,
   computeMatchPlan,
@@ -172,6 +174,7 @@ export default function CompetePage() {
       });
 
       setStage('result');
+      notifyAttemptRecorded();
     },
     [opponent, userCoins, userId]
   );
@@ -285,6 +288,7 @@ export default function CompetePage() {
           />
         )}
       </main>
+      <Toaster />
     </div>
   );
 }

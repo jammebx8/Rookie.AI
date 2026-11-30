@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import type { User } from '@supabase/supabase-js';
 import { ArrowRight, Loader2, ShieldCheck, Smartphone } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -8,6 +9,20 @@ import { supabase } from '@/public/src/utils/supabase';
 
 const dialogCls = 'z-[101] gap-0 rounded-card bg-card p-0 sm:max-w-md';
 const labelCls = 'mb-2 block text-meta font-semibold uppercase tracking-[0.06em] text-muted-foreground';
+
+function normalizePhoneInput(raw: string): string {
+  let digits = raw.replace(/\D/g, '');
+  if (digits.length > 10) {
+    if (digits.startsWith('91') && digits.length === 12) {
+      digits = digits.slice(2);
+    } else if (digits.startsWith('0') && digits.length === 11) {
+      digits = digits.slice(1);
+    } else {
+      digits = digits.slice(-10);
+    }
+  }
+  return digits;
+}
 
 /**
  * Mandatory phone collection modal.
@@ -26,7 +41,7 @@ export function PhoneRequiredModal({
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
-  const cleanPhone = phone.replace(/\D/g, '');
+  const cleanPhone = normalizePhoneInput(phone);
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -39,74 +54,120 @@ export function PhoneRequiredModal({
     setError('');
 
     try {
-      const { data: { user: authUser }, error: authError } = await supabase.auth.getUser();
+      let authUser: User | null = null;
+      let accessToken: string | null = null;
+
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session) {
+          accessToken = session.access_token ?? null;
+          authUser = session.user ?? null;
+        }
+      } catch {}
+
+      if (!authUser) {
+        try {
+          const { data } = await supabase.auth.getUser();
+          authUser = data?.user ?? null;
+        } catch {}
+      }
+
       const targetUserId = authUser?.id || userId;
-      if (authError || !targetUserId) {
+      if (!targetUserId) {
         throw new Error('Unable to verify your session. Please sign in again.');
       }
 
-      const { data: updatedRow, error: dbError } = await supabase
-        .from('users')
-        .update({ phone: cleanPhone })
-        .eq('id', targetUserId)
-        .select('id, phone')
-        .maybeSingle();
+      let persistedPhone: string | null = null;
+      let clientErrMsg: string | null = null;
 
-      if (dbError) {
-        throw new Error(dbError.message || 'Failed to save phone number to database.');
-      }
-
-      let persistedPhone = updatedRow?.phone ?? null;
-
-      if (persistedPhone !== cleanPhone) {
-        // Re-check directly in Supabase in case update matched 0 rows
-        const { data: existingRow, error: checkError } = await supabase
+      // 1. Primary: update existing users row directly via Supabase client
+      try {
+        const { data: updatedRow, error: dbError } = await supabase
           .from('users')
-          .select('id, phone')
+          .update({ phone: cleanPhone })
           .eq('id', targetUserId)
+          .select('id, phone')
           .maybeSingle();
 
-        if (checkError) {
-          throw new Error(checkError.message || 'Failed to verify phone number in database.');
+        if (dbError) {
+          clientErrMsg = dbError.message;
+        } else if (updatedRow?.phone) {
+          persistedPhone = updatedRow.phone;
         }
 
-        if (!existingRow) {
-          if (!authUser) {
-            throw new Error('User profile not found in database. Please sign in again.');
-          }
-          const { data: insertedRow, error: upsertError } = await supabase
+        if (persistedPhone !== cleanPhone && !dbError) {
+          const { data: existingRow, error: checkError } = await supabase
             .from('users')
-            .upsert(
-              {
-                id: targetUserId,
-                email: authUser.email ?? null,
-                name:
-                  authUser.user_metadata?.full_name ||
-                  authUser.user_metadata?.name ||
-                  authUser.email?.split('@')[0] ||
-                  '',
-                avatar_url:
-                  authUser.user_metadata?.avatar_url ||
-                  authUser.user_metadata?.picture ||
-                  null,
-                phone: cleanPhone,
-              },
-              { onConflict: 'id' }
-            )
             .select('id, phone')
-            .single();
+            .eq('id', targetUserId)
+            .maybeSingle();
 
-          if (upsertError) {
-            throw new Error(upsertError.message || 'Failed to save phone number to database.');
+          if (checkError) {
+            clientErrMsg = checkError.message;
+          } else if (!existingRow && authUser) {
+            const { data: insertedRow, error: upsertError } = await supabase
+              .from('users')
+              .upsert(
+                {
+                  id: targetUserId,
+                  email: authUser.email ?? null,
+                  name:
+                    authUser.user_metadata?.full_name ||
+                    authUser.user_metadata?.name ||
+                    authUser.email?.split('@')[0] ||
+                    '',
+                  avatar_url:
+                    authUser.user_metadata?.avatar_url ||
+                    authUser.user_metadata?.picture ||
+                    null,
+                  phone: cleanPhone,
+                  rookieCoinsEarned: 0,
+                },
+                { onConflict: 'id' }
+              )
+              .select('id, phone')
+              .maybeSingle();
+
+            if (upsertError) {
+              clientErrMsg = upsertError.message;
+            } else {
+              persistedPhone = insertedRow?.phone ?? null;
+            }
+          } else if (existingRow) {
+            persistedPhone = existingRow.phone ?? null;
           }
-          persistedPhone = insertedRow?.phone ?? null;
-        } else {
-          persistedPhone = existingRow.phone ?? null;
         }
+      } catch (e: unknown) {
+        clientErrMsg = e instanceof Error ? e.message : 'Database update failed';
+      }
+
+      // 2. Fallback: server API route (bypasses client RLS quirks if service key is available)
+      if (persistedPhone !== cleanPhone && accessToken) {
+        try {
+          const res = await fetch('/api/user/phone', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({ phone: cleanPhone }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data?.phone === cleanPhone) {
+              persistedPhone = cleanPhone;
+            }
+          } else {
+            const errJson = await res.json().catch(() => null);
+            if (errJson?.error && !clientErrMsg) {
+              clientErrMsg = errJson.error;
+            }
+          }
+        } catch {}
       }
 
       if (persistedPhone !== cleanPhone) {
-        throw new Error('Phone number could not be verified in the database. Please try again.');
+        throw new Error(clientErrMsg || 'Phone number could not be saved. Please try again.');
       }
 
       // Sync local cache only after Supabase persistence is verified
@@ -119,8 +180,8 @@ export function PhoneRequiredModal({
       } catch {}
 
       onSuccess(cleanPhone);
-    } catch (err: any) {
-      setError(err?.message || 'Failed to save phone number. Please try again.');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to save phone number. Please try again.');
     } finally {
       setSaving(false);
     }
@@ -170,11 +231,11 @@ export function PhoneRequiredModal({
                   id="rookie-phone-input"
                   type="tel"
                   inputMode="numeric"
-                  maxLength={10}
+                  autoComplete="tel"
+                  maxLength={15}
                   value={phone}
                   onChange={(e) => {
-                    const digits = e.target.value.replace(/\D/g, '');
-                    setPhone(digits);
+                    setPhone(normalizePhoneInput(e.target.value));
                     if (error) setError('');
                   }}
                   placeholder="98765 43210"

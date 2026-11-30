@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Card, Chip, EmptyState, Meta, OmrOption, Page, PageHeader, Tag } from '@/components/rookie/ui';
 import { Define } from '@/components/rookie/define';
 import { useIsDark } from '@/components/rookie/theme';
+import { recordSolvedQuestion } from '@/components/rookie/GlobalPhoneGate';
 import { cn } from '@/lib/utils';
 
 const BOOKMARKS_KEY = 'bookmarkedQuestions';
@@ -188,6 +189,13 @@ function QuestionCard({
 
     const isCorrect = option === correctAnswer;
     patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
+    recordSolvedQuestion(q.question_id, {
+      correct: isCorrect,
+      timeSec: 0,
+      chapter: q.chapterTitle || 'Bookmarks',
+      subject: q.subjectName || 'Bookmarks',
+      imageKey: q.imageKey || 'bookmark',
+    });
 
     // Motivation in buddy persona
     try {
@@ -260,6 +268,13 @@ function QuestionCard({
       !isNaN(u) && !isNaN(c) ? u === c : state.integerAnswer.trim() === (correctAnswer || '').trim();
 
     patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
+    recordSolvedQuestion(q.question_id, {
+      correct: isCorrect,
+      timeSec: 0,
+      chapter: q.chapterTitle || 'Bookmarks',
+      subject: q.subjectName || 'Bookmarks',
+      imageKey: q.imageKey || 'bookmark',
+    });
 
     // Motivation in buddy persona
     try {

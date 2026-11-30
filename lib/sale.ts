@@ -3,14 +3,16 @@
  * -----------------------------------
  * Resolves pricing dynamically per user:
  * 1. Active custom sale in public.user_custom_sales (set by admin in rookie-dash)
- * 2. Standard annual price: ₹399 / year
+ * 2. 24-hour welcome sale (₹299) for new users who signed up < 24 hours ago
+ * 3. Standard annual price: ₹399 / year once the 24-hour countdown ends
  */
 
 import * as React from 'react';
 import { supabase } from '@/public/src/utils/supabase';
 
 export const BASE_PASS_PRICE = 399;
-export const WELCOME_PASS_PRICE = 399;
+export const WELCOME_PASS_PRICE = 299;
+export const WELCOME_SALE_DURATION_MS = 24 * 3600 * 1000;
 
 export const sale = {
   name: 'Rookie Pass',
@@ -40,11 +42,34 @@ export interface UserSaleConfig {
   perks: string[];
 }
 
-export function computeLocalUserSale(_userCreatedAt?: string | null): UserSaleConfig {
+export function computeLocalUserSale(userCreatedAt?: string | null): UserSaleConfig {
   const original = BASE_PASS_PRICE;
   const currency = '₹';
   const per = 'year';
   const perks = sale.perks;
+
+  if (userCreatedAt) {
+    const signupMs = new Date(userCreatedAt).getTime();
+    if (!Number.isNaN(signupMs)) {
+      const welcomeEndMs = signupMs + WELCOME_SALE_DURATION_MS;
+      if (Date.now() < welcomeEndMs) {
+        const discountPct = Math.round((1 - WELCOME_PASS_PRICE / BASE_PASS_PRICE) * 100);
+        return {
+          price: WELCOME_PASS_PRICE,
+          original,
+          currency,
+          per,
+          isSaleLive: true,
+          endsAt: new Date(welcomeEndMs).toISOString(),
+          saleType: 'welcome',
+          discountPct,
+          label: `Welcome Offer (${discountPct}% OFF)`,
+          perMonth: Math.round(WELCOME_PASS_PRICE / 12),
+          perks,
+        };
+      }
+    }
+  }
 
   // Standard annual base price: ₹399
   return {
@@ -77,12 +102,15 @@ export function isConfigEqual(a?: UserSaleConfig | null, b?: UserSaleConfig | nu
 const PRICING_CACHE_KEY = 'rookie_pricing_cache';
 const PRICING_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
-function readPricingCache(): UserSaleConfig | null {
+function readPricingCache(expectedUserId?: string | null): UserSaleConfig | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = sessionStorage.getItem(PRICING_CACHE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
+    if (expectedUserId && parsed?.user_id && parsed.user_id !== expectedUserId) {
+      return null;
+    }
     if (parsed && parsed.config && Date.now() - parsed.fetched_at < PRICING_CACHE_TTL) {
       if (parsed.config.endsAt && new Date(parsed.config.endsAt).getTime() <= Date.now()) {
         return null;
@@ -93,12 +121,12 @@ function readPricingCache(): UserSaleConfig | null {
   return null;
 }
 
-function writePricingCache(config: UserSaleConfig) {
+function writePricingCache(config: UserSaleConfig, userId?: string | null) {
   if (typeof window === 'undefined') return;
   try {
     sessionStorage.setItem(
       PRICING_CACHE_KEY,
-      JSON.stringify({ config, fetched_at: Date.now() })
+      JSON.stringify({ config, user_id: userId ?? null, fetched_at: Date.now() })
     );
   } catch {}
 }
@@ -116,18 +144,23 @@ export function clearPricingCache() {
  */
 export function useUserPricing(): UserSaleConfig {
   const [config, setConfig] = React.useState<UserSaleConfig>(() => {
-    const cached = readPricingCache();
-    if (cached) return cached;
-
+    let localUid: string | null = null;
+    let localCreatedAt: string | null = null;
     if (typeof window !== 'undefined') {
       try {
         const raw = localStorage.getItem('@user');
         if (raw) {
           const u = JSON.parse(raw);
-          if (u.created_at) return computeLocalUserSale(u.created_at);
+          localUid = u.id ?? null;
+          localCreatedAt = u.created_at ?? null;
         }
       } catch {}
     }
+
+    const cached = readPricingCache(localUid);
+    if (cached) return cached;
+
+    if (localCreatedAt) return computeLocalUserSale(localCreatedAt);
     return computeLocalUserSale(null);
   });
 
@@ -196,15 +229,15 @@ export function useUserPricing(): UserSaleConfig {
               perks: sale.perks,
             };
 
-            writePricingCache(serverConfig);
+            writePricingCache(serverConfig, userId);
 
             setConfig(prev => (isConfigEqual(prev, serverConfig) ? prev : serverConfig));
           }
         } else {
-          // If server call fails, fallback to local only if we don't have any pricing yet
+          // If server call fails, fallback to local
           const local = computeLocalUserSale(userCreatedAt);
           if (alive) {
-            setConfig(prev => (prev ? prev : local));
+            setConfig(prev => (isConfigEqual(prev, local) ? prev : local));
           }
         }
       } catch {
@@ -213,6 +246,13 @@ export function useUserPricing(): UserSaleConfig {
     }
 
     loadPricing();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'SIGNED_OUT') {
+        clearPricingCache();
+        loadPricing(true);
+      }
+    });
 
     // Re-check when window gains focus or pass updates
     const onFocus = () => loadPricing(false);
@@ -226,6 +266,7 @@ export function useUserPricing(): UserSaleConfig {
 
     return () => {
       alive = false;
+      subscription.unsubscribe();
       window.removeEventListener('focus', onFocus);
       window.removeEventListener('rookiePassUpdated', onPassUpdated);
     };
@@ -236,18 +277,29 @@ export function useUserPricing(): UserSaleConfig {
     if (!config.isSaleLive || !config.endsAt) return;
     const endMs = new Date(config.endsAt).getTime();
 
+    const expireToStandard = () => {
+      clearPricingCache();
+      setConfig((prev) => ({
+        ...prev,
+        price: BASE_PASS_PRICE,
+        original: BASE_PASS_PRICE,
+        isSaleLive: false,
+        endsAt: null,
+        saleType: 'none',
+        discountPct: 0,
+        label: 'Standard Annual Pass',
+        perMonth: Math.round(BASE_PASS_PRICE / 12),
+      }));
+    };
+
+    if (Number.isNaN(endMs) || Date.now() >= endMs) {
+      expireToStandard();
+      return;
+    }
+
     const interval = setInterval(() => {
       if (Date.now() >= endMs) {
-        setConfig((prev) => ({
-          ...prev,
-          price: BASE_PASS_PRICE,
-          isSaleLive: false,
-          endsAt: null,
-          saleType: 'none',
-          discountPct: 0,
-          label: 'Standard Annual Pass',
-          perMonth: Math.round(BASE_PASS_PRICE / 12),
-        }));
+        expireToStandard();
         clearInterval(interval);
       }
     }, 1000);

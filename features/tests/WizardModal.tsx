@@ -253,8 +253,8 @@ export function WizardModal({ onClose, onTestCreated }: Props) {
           setShowPassModal(false)
           handleStart()
         }}
-        title="Daily Free Limit Reached"
-        description="Without Rookie Pass, you can create 1 custom test a day. Unlock unlimited custom test papers across all years and chapters."
+        title="Unlock Custom Tests with Rookie Pass"
+        description="Custom tests are a Rookie Pass feature. Unlock unlimited custom test papers across all years and chapters."
       />
     </>
   )

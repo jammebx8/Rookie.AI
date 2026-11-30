@@ -19,6 +19,7 @@ import { RecommendedQuestionCard } from './_parts/recommended';
 import { RookiePassBanner } from './_parts/pass';
 import { HomeSurveyModal, ProfileModal } from './_parts/modals';
 import { CommunityRow, HomeFooter } from './_parts/community';
+import { isPhoneGateOpen, PHONE_GATE_CHANGE_EVENT } from '@/components/rookie/GlobalPhoneGate';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 type User = {
@@ -42,6 +43,7 @@ export default function HomePage() {
   // Weekly chapter survey
   const [showSurvey, setShowSurvey] = useState(false);
   const [surveyUserId, setSurveyUserId] = useState<string | null>(null);
+  const [phoneGateOpen, setPhoneGateOpen] = useState(() => isPhoneGateOpen());
 
   // Shared data for the header, metric row and resume card (logic moved from the old cards)
   const streakData = useStreak();
@@ -79,7 +81,15 @@ export default function HomePage() {
       }
     };
     window.addEventListener('rookie:phone-saved', onPhoneSaved);
-    return () => window.removeEventListener('rookie:phone-saved', onPhoneSaved);
+    const onPhoneGateChange = (e: Event) => {
+      const open = (e as CustomEvent<{ open?: boolean }>).detail?.open;
+      setPhoneGateOpen(Boolean(open));
+    };
+    window.addEventListener(PHONE_GATE_CHANGE_EVENT, onPhoneGateChange);
+    return () => {
+      window.removeEventListener('rookie:phone-saved', onPhoneSaved);
+      window.removeEventListener(PHONE_GATE_CHANGE_EVENT, onPhoneGateChange);
+    };
   }, []);
 
   const saveProfile = async () => {
@@ -137,12 +147,12 @@ export default function HomePage() {
     <Page className="pb-6">
       {/* ─── Modals ─── */}
       <HomeSurveyModal
-        open={showSurvey && !showProfileModal}
+        open={showSurvey && !showProfileModal && !phoneGateOpen}
         userId={surveyUserId}
         onDone={() => setShowSurvey(false)}
       />
       <ProfileModal
-        open={showProfileModal}
+        open={showProfileModal && !phoneGateOpen}
         cl={cl} setcl={setcl} exam={exam} setExam={setExam}
         saving={saving} onSave={saveProfile} onSkip={() => setShowProfileModal(false)}
       />

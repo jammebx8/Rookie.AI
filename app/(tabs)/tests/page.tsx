@@ -4,18 +4,17 @@ import React, { useEffect, useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
-  CalendarRange, ChevronDown, ChevronRight, ClipboardList, Clock, FileText, Gauge, ListChecks, Loader2, Lock, Play, Plus, Sparkles, Target, Trophy,
+  CalendarRange, ChevronDown, ChevronRight, ClipboardList, Clock, FileText, ListChecks, Loader2, Lock, Play, Plus, Target, Trophy,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardHead, Chip, EmptyState, ListRow, Meta, Metric, Page, PageHeader, Row, Section, Skeleton, Tag } from '@/components/rookie/ui'
 import { Define } from '@/components/rookie/define'
-import { useBuyPass } from '@/components/rookie/sale'
-import { sale, saleMoney } from '@/lib/sale'
+import { saleMoney, useUserPricing } from '@/lib/sale'
 import { cn } from '@/lib/utils'
 import { supabase } from '../../../public/src/utils/supabase'
 import type { TestAttemptRow } from '../../../features/tests/types'
 import { WizardModal } from '../../../features/tests/WizardModal'
-import { bustPassCache, hasRookiePass } from '../../../lib/rookiePass'
+import { bustPassCache, checkUserPaidDirectFromDB, hasRookiePass } from '../../../lib/rookiePass'
 import { notify } from '@/components/rookie/toast'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 
@@ -62,16 +61,6 @@ const JEE_ADV_SHIFTS: PYQShift[] = [
 
 type ExamFilter = 'JEE Main' | 'JEE Advanced'
 const EXAM_OPTIONS: ExamFilter[] = ['JEE Main', 'JEE Advanced']
-
-// Count custom tests created today (not PYQ)
-function countCustomTestsToday(attempts: TestAttemptRow[]): number {
-  const today = new Date().toDateString()
-  return attempts.filter(a => {
-    const config = a.config as unknown as Record<string, unknown>
-    if (config?.isPyq) return false
-    return new Date(a.created_at).toDateString() === today
-  }).length
-}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function fmt(date: string) {
@@ -170,7 +159,7 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
   const [starting,    setStarting]    = useState<string | null>(null)
   const [hasPass,     setHasPass]     = useState<boolean | null>(null)
   const [showPassModal, setShowPassModal] = useState(false)
-  const { buy: buyPass, loading: buyPassLoading } = useBuyPass(() => { bustPassCache(); setHasPass(true) })
+  const pricing = useUserPricing()
 
   // Check Rookie Pass on mount + listen for updates
   useEffect(() => {
@@ -265,7 +254,7 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
           onClick={() => setShowPassModal(true)}
           className="mt-3 flex items-center gap-1.5 text-meta text-muted-foreground hover:text-foreground transition text-left"
         >
-          <Lock className="size-3.5" /> Advanced mocks need Rookie Pass · {saleMoney(sale.price)}/year
+          <Lock className="size-3.5" /> Advanced mocks need Rookie Pass · {saleMoney(pricing.price)}/year
         </button>
       )}
 
@@ -338,51 +327,16 @@ const CUSTOM_STEPS = [
   { icon: ListChecks,    label: 'Real marking, full review', meta: '+4 / −1' },
 ]
 
-function HeroCard({ onNew, attempts }: { onNew: () => void; attempts: TestAttemptRow[] }) {
-  const [hasPass,    setHasPass]    = useState<boolean | null>(null)
-  const [showPassModal, setShowPassModal] = useState(false)
-  const { buy: buyPass, loading: buyPassLoading } = useBuyPass(() => { bustPassCache(); setHasPass(true) })
-  const customToday = countCustomTestsToday(attempts)
-  const FREE_LIMIT  = 1
-
-  useEffect(() => {
-    let mounted = true
-    const checkPass = async (force = false) => {
-      try {
-        const pass = await hasRookiePass(undefined, force)
-        if (mounted) setHasPass(pass)
-      } catch { if (mounted) setHasPass(false) }
-    }
-    checkPass()
-    const handleUpdate = () => { checkPass(true) }
-    window.addEventListener('rookiePassUpdated', handleUpdate)
-    return () => {
-      mounted = false
-      window.removeEventListener('rookiePassUpdated', handleUpdate)
-    }
-  }, [])
-
-  const limitReached = !hasPass && customToday >= FREE_LIMIT
-
-  const handleBuildClick = async () => {
-    if (customToday >= FREE_LIMIT) {
-      try {
-        const { checkUserPaidDirectFromDB } = await import('../../../lib/rookiePass')
-        const directPass = await checkUserPaidDirectFromDB()
-        setHasPass(directPass)
-        if (!directPass) {
-          setShowPassModal(true)
-          return
-        }
-      } catch {
-        setShowPassModal(true)
-        return
-      }
-    }
-    onNew()
-  }
-
-  const freeLeft = Math.max(0, FREE_LIMIT - customToday)
+function HeroCard({
+  onCreateTest,
+  hasPass,
+  checkingPass,
+}: {
+  onCreateTest: () => void
+  hasPass: boolean | null
+  checkingPass: boolean
+}) {
+  const pricing = useUserPricing()
 
   return (
     <Card className="flex flex-col">
@@ -403,48 +357,27 @@ function HeroCard({ onNew, attempts }: { onNew: () => void; attempts: TestAttemp
       </div>
 
       <div className="mt-4 flex items-center gap-3 rounded-control px-1">
-        <Gauge className="size-4 shrink-0 text-muted-foreground" />
         {hasPass ? (
           <span className="text-body-sm text-foreground">
             <Define text="Rookie Pass gives you unlimited custom tests.">Unlimited</Define> with Rookie Pass
           </span>
         ) : (
-          <span className="text-body-sm text-foreground">
-            <Define text={`Without Rookie Pass you can create ${FREE_LIMIT} custom test a day. It resets at midnight.`}>Free today</Define>
-            <span className="ml-2 font-semibold tabular-nums">{freeLeft}/{FREE_LIMIT}</span>
-            <span className="ml-1 text-muted-foreground">left</span>
-          </span>
+          <div className="flex items-center gap-2 text-body-sm text-foreground">
+            <Lock className="size-4 shrink-0 text-muted-foreground" />
+            <span>
+              <Define text={`Custom tests require Rookie Pass (${saleMoney(pricing.price)}/year).`}>Rookie Pass required</Define>
+            </span>
+            <Tag>Pass</Tag>
+          </div>
         )}
       </div>
 
       <div className="mt-auto flex flex-wrap items-center gap-2 pt-6">
-        {limitReached ? (
-          <>
-            <Button onClick={() => setShowPassModal(true)} className="h-11 rounded-control px-5 text-body">
-              <Plus /> Create test
-            </Button>
-            <Button variant="secondary" onClick={() => setShowPassModal(true)} className="h-11 rounded-control px-4">
-              <Sparkles /> Go unlimited
-            </Button>
-            <Meta className="basis-full pt-1">You&apos;ve used today&apos;s free test. Come back tomorrow, or get Rookie Pass.</Meta>
-          </>
-        ) : (
-          <Button onClick={handleBuildClick} className="h-11 rounded-control px-5 text-body">
-            <Plus /> Create test
-          </Button>
-        )}
+        <Button onClick={onCreateTest} disabled={checkingPass} className="h-11 rounded-control px-5 text-body">
+          {checkingPass ? <Loader2 className="animate-spin" /> : hasPass === false ? <Lock /> : <Plus />}
+          Create test
+        </Button>
       </div>
-
-      <RookiePassModal
-        isOpen={showPassModal}
-        onClose={() => setShowPassModal(false)}
-        onSuccess={() => {
-          setHasPass(true)
-          bustPassCache()
-        }}
-        title="Unlock Unlimited Custom Tests"
-        description="Without Rookie Pass you can create 1 custom test a day. Unlock unlimited custom test papers across all years and chapters."
-      />
     </Card>
   )
 }
@@ -456,6 +389,49 @@ export default function TestsPage() {
   const [attempts,   setAttempts]   = useState<TestAttemptRow[]>([])
   const [loading,    setLoading]    = useState(true)
   const [userId,     setUserId]     = useState<string | null>(null)
+  const [hasPass,    setHasPass]    = useState<boolean | null>(null)
+  const [checkingPass, setCheckingPass] = useState(false)
+  const [showCustomPassModal, setShowCustomPassModal] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+    const checkPass = async (force = false) => {
+      try {
+        const pass = await hasRookiePass(undefined, force)
+        if (mounted) setHasPass(pass)
+      } catch {
+        if (mounted) setHasPass(false)
+      }
+    }
+    checkPass()
+    const handleUpdate = () => { checkPass(true) }
+    window.addEventListener('rookiePassUpdated', handleUpdate)
+    return () => {
+      mounted = false
+      window.removeEventListener('rookiePassUpdated', handleUpdate)
+    }
+  }, [])
+
+  const handleCreateCustomTest = useCallback(async () => {
+    if (hasPass === true) {
+      setWizardOpen(true)
+      return
+    }
+    setCheckingPass(true)
+    try {
+      const directPass = await checkUserPaidDirectFromDB()
+      setHasPass(directPass)
+      if (directPass) {
+        setWizardOpen(true)
+      } else {
+        setShowCustomPassModal(true)
+      }
+    } catch {
+      setShowCustomPassModal(true)
+    } finally {
+      setCheckingPass(false)
+    }
+  }, [hasPass])
 
   const loadAttempts = useCallback(async (uid: string) => {
     setLoading(true)
@@ -500,7 +476,7 @@ export default function TestsPage() {
       </AnimatePresence>
 
       <Row className="mt-10 md:grid-cols-2">
-        <HeroCard onNew={() => setWizardOpen(true)} attempts={attempts} />
+        <HeroCard onCreateTest={handleCreateCustomTest} hasPass={hasPass} checkingPass={checkingPass} />
         <PYQMockSection attempts={attempts} onStarted={handleTestCreated} />
       </Row>
 
@@ -519,7 +495,12 @@ export default function TestsPage() {
             icon={ClipboardList}
             title="No tests yet"
             sub="Build your first custom test from JEE PYQs and track how you improve."
-            action={<Button onClick={() => setWizardOpen(true)} className="h-10 rounded-control px-5"><Plus /> Create your first test</Button>}
+            action={
+              <Button onClick={handleCreateCustomTest} disabled={checkingPass} className="h-10 rounded-control px-5">
+                {checkingPass ? <Loader2 className="animate-spin" /> : hasPass === false ? <Lock /> : <Plus />}
+                Create your first test
+              </Button>
+            }
           />
         ) : (
           <Card className="flex flex-col gap-1.5 p-4 md:p-5">
@@ -535,6 +516,19 @@ export default function TestsPage() {
       <AnimatePresence>
         {wizardOpen && <WizardModal onClose={() => setWizardOpen(false)} onTestCreated={handleTestCreated} />}
       </AnimatePresence>
+
+      <RookiePassModal
+        isOpen={showCustomPassModal}
+        onClose={() => setShowCustomPassModal(false)}
+        onSuccess={() => {
+          setHasPass(true)
+          bustPassCache()
+          setShowCustomPassModal(false)
+          setWizardOpen(true)
+        }}
+        title="Unlock Custom Tests with Rookie Pass"
+        description="Custom tests are a Rookie Pass feature. Build unlimited custom papers across any JEE Main years, subjects, chapters, and duration."
+      />
     </Page>
   )
 }

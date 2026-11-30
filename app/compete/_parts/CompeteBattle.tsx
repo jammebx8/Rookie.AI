@@ -6,6 +6,7 @@ import { Crown, Clock, Check, X, Loader2, Coins } from 'lucide-react';
 import { competeAudio } from '@/lib/competeAudio';
 import { track } from '@/lib/analytics';
 import { renderContent } from '@/app/components/renderContent';
+import { recordSolvedQuestion } from '@/components/rookie/GlobalPhoneGate';
 import type { CompeteQuestion, CompeteOpponent, MatchRetentionPlan } from '@/lib/competeEngine';
 import { CURATED_COMPETE_QUESTIONS } from '@/lib/competeEngine';
 
@@ -93,6 +94,17 @@ export function CompeteBattle({
           questionIndex: currentIdx + 1,
         },
       });
+
+      if (uOpt !== null) {
+        recordSolvedQuestion(currentQ.question_id || currentQ.id, {
+          correct: isUserCorrect,
+          timeSec: uTime,
+          chapter: currentQ.chapter || 'Compete',
+          subject: currentQ.subject || 'Compete',
+          imageKey: 'compete',
+          skipNotify: true,
+        });
+      }
 
       // Audio
       if (isUserCorrect) {
