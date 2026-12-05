@@ -422,7 +422,7 @@ export function CompeteBattle({
               </span>
             )}
             {userLocked && opponentLocked && (
-              <span className="text-emerald-400 font-bold">Both answered! Revealing...</span>
+              <span className="text-emerald-400 font-bold">Both answered!</span>
             )}
           </div>
         </div>
@@ -558,9 +558,7 @@ export function CompeteBattle({
                   <X className="size-16 sm:size-24 stroke-[4]" />
                 </motion.div>
               )}
-              <span className="mt-4 text-base sm:text-xl font-black text-white drop-shadow-md">
-                {userAnswers[currentIdx] ? 'Correct!' : 'Incorrect'}
-              </span>
+             
             </div>
 
             {/* Right Result for Opponent */}
@@ -584,9 +582,7 @@ export function CompeteBattle({
                   <X className="size-16 sm:size-24 stroke-[4]" />
                 </motion.div>
               )}
-              <span className="mt-4 text-base sm:text-xl font-black text-white drop-shadow-md">
-                {opponent.name} {opponentAnswers[currentIdx] ? 'Correct' : 'Missed'}
-              </span>
+            
             </div>
           </motion.div>
         )}

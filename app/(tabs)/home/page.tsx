@@ -193,7 +193,7 @@ export default function HomePage() {
         <ContinueSection session={session} loading={sessionLoading} />
 
         {/* ── Next question + Rookie Pass ── */}
-        <Section term="next" title="Your next question" action={<Meta className="hidden sm:inline">Picked for you</Meta>}>
+        <Section term="next" title="Recommended for you" action={<Meta className="hidden sm:inline">Picked for you</Meta>}>
           <Row className="md:grid-cols-[1.65fr_1fr]">
             <RecommendedQuestionCard />
             <RookiePassBanner />
