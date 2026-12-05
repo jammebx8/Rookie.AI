@@ -9,7 +9,6 @@ import { Meta, Page, PageHeader, Row, Section } from '@/components/rookie/ui';
 import { notify } from '@/components/rookie/toast';
 import { supabase } from '../../../public/src/utils/supabase';
 import { track } from '../../../lib/analytics';
-import { shouldShowSurvey } from '../../../lib/adaptivePractice';
 import { getGreeting } from './_parts/constants';
 import { resumeHref, useDailyGoal, useRecentSession, useStreak } from './_parts/hooks';
 import { LongestMetric, MonthDaysMetric, StreakMetric, TodayMetric } from './_parts/metrics';
@@ -17,7 +16,7 @@ import { ContinueSection, MotivationHeadline } from './_parts/continue';
 import { BuddyHomeMessage } from './_parts/buddyMessage';
 import { RecommendedQuestionCard } from './_parts/recommended';
 import { RookiePassBanner } from './_parts/pass';
-import { HomeSurveyModal, ProfileModal } from './_parts/modals';
+import { ProfileModal } from './_parts/modals';
 import { CommunityRow, HomeFooter } from './_parts/community';
 import { isPhoneGateOpen, PHONE_GATE_CHANGE_EVENT } from '@/components/rookie/GlobalPhoneGate';
 
@@ -40,9 +39,6 @@ export default function HomePage() {
   const [cl, setcl] = useState('');
   const [exam, setExam] = useState('');
   const [saving, setSaving] = useState(false);
-  // Weekly chapter survey
-  const [showSurvey, setShowSurvey] = useState(false);
-  const [surveyUserId, setSurveyUserId] = useState<string | null>(null);
   const [phoneGateOpen, setPhoneGateOpen] = useState(() => isPhoneGateOpen());
 
   // Shared data for the header, metric row and resume card (logic moved from the old cards)
@@ -57,7 +53,6 @@ export default function HomePage() {
       if (!cached) return;
       const parsed: User = JSON.parse(cached);
       setUser(parsed);
-      setSurveyUserId(parsed.id ?? null);
       if (!parsed.cl || !parsed.exam) {
         setShowProfileModal(true);
       } else {
@@ -65,11 +60,6 @@ export default function HomePage() {
         setExam(parsed.exam || '');
       }
     } catch {}
-    // Show chapter survey if due (first time or expired every 7 days)
-    if (shouldShowSurvey()) {
-      // Small delay so profile modal (if needed) appears first
-      setTimeout(() => setShowSurvey(true), 800);
-    }
   }, []);
 
   // Keep local user state synced when global phone gate saves a phone number
@@ -146,11 +136,6 @@ export default function HomePage() {
   return (
     <Page className="pb-6">
       {/* ─── Modals ─── */}
-      <HomeSurveyModal
-        open={showSurvey && !showProfileModal && !phoneGateOpen}
-        userId={surveyUserId}
-        onDone={() => setShowSurvey(false)}
-      />
       <ProfileModal
         open={showProfileModal && !phoneGateOpen}
         cl={cl} setcl={setcl} exam={exam} setExam={setExam}

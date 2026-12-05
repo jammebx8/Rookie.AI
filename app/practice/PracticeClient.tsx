@@ -6,7 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { toast } from 'sonner'
 import {
-  ArrowRight, Bookmark, BookmarkCheck, BookOpen, Check, ChevronLeft, CircleCheck, CircleX,
+  ArrowRight, Bookmark, BookmarkCheck, Check, ChevronLeft, CircleCheck, CircleX,
   Coins, Smile, Target, Timer, X, ZoomIn,
 } from 'lucide-react'
 import { supabase } from '../../public/src/utils/supabase'
@@ -27,16 +27,12 @@ import {
   checkStreakGate,
   autoBookmarkWrong,
   loadSurvey,
-  shouldShowSurvey,
-  saveSurvey,
-  ALL_SURVEY_CHAPTERS,
   type XPState,
 } from '../../lib/adaptivePractice'
 import { Button } from '@/components/ui/button'
 import { isPhoneGateOpen, notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate'
 import { Input } from '@/components/ui/input'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Bar, Card, Chip, EmptyState, Meta, OmrOption, Skeleton, Tag } from '@/components/rookie/ui'
+import { Bar, Card, EmptyState, Meta, OmrOption, Skeleton, Tag } from '@/components/rookie/ui'
 import { Define } from '@/components/rookie/define'
 import { useIsDark } from '@/components/rookie/theme'
 import { useConfetti } from '@/components/rookie/stage'
@@ -51,10 +47,9 @@ import {
   markPassModalShownToday,
 } from '../../lib/dailyLimit'
 import { getOrGenerateBuddySolution } from '../../lib/buddySolutions'
-import { cn } from '@/lib/utils'
 import {
-  BuddySelectorModal, DifficultyTag, ImageModal, LevelUpBadge, OmrChip, SessionSummary, Spinner, StreakModal,
-  dialogCls, type SessionResult,
+  BuddySelectorModal, DifficultyTag, ImageModal, LevelUpBadge, SessionSummary, Spinner, StreakModal,
+  type SessionResult,
 } from './_parts'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -77,75 +72,6 @@ const solutionSteps = (text: string): string[] => {
   if (parts.length < 2) return [text]
   const safe = parts.every(p => ((p.match(/\$\$/g) || []).length % 2) === 0)
   return safe ? parts : [text]
-}
-
-// ─── Chapter Survey Modal ─────────────────────────────────────────────────────
-function ChapterSurveyModal({ userId, onDone }: {
-  userId: string | null; onDone: () => void
-}) {
-  const subjects = ['physics', 'chemistry', 'maths'] as const
-  const [activeSubject, setActiveSubject] = useState<string>('physics')
-  const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [saving, setSaving] = useState(false)
-
-  const subjectLabel: Record<string, string> = { physics: 'Physics', chemistry: 'Chemistry', maths: 'Maths' }
-  const chaptersForSubject = ALL_SURVEY_CHAPTERS.filter(c => c.subject === activeSubject)
-
-  const toggle = (ch: string) => {
-    setSelected(prev => { const n = new Set(prev); n.has(ch) ? n.delete(ch) : n.add(ch); return n })
-  }
-
-  const handleSave = async () => {
-    setSaving(true)
-    await saveSurvey(userId, [...selected])
-    setSaving(false)
-    onDone()
-  }
-
-  return (
-    // Like the original: no backdrop / Esc dismiss — "Skip" or "Save" closes it.
-    <Dialog open disablePointerDismissal onOpenChange={() => {}}>
-      <DialogContent showCloseButton={false}
-        className={cn(dialogCls, 'flex max-h-[88vh] flex-col gap-0 overflow-hidden p-0 sm:max-w-lg')}>
-        <DialogHeader className="px-6 pt-6">
-          <DialogTitle className="flex items-center gap-2 text-title font-semibold tracking-[-0.015em]">
-            <BookOpen className="size-[18px] text-muted-foreground" /> Chapters you&apos;ve studied
-          </DialogTitle>
-          <DialogDescription className="text-body-sm">
-            Pick what you&apos;ve covered. We&apos;ll focus your practice there.
-          </DialogDescription>
-        </DialogHeader>
-
-        {/* Subject filter chips */}
-        <div className="flex gap-2 px-6 pt-4 pb-3">
-          {subjects.map(s => (
-            <Chip key={s} active={activeSubject === s} onClick={() => setActiveSubject(s)} className="flex-1 justify-center">
-              {subjectLabel[s]}
-            </Chip>
-          ))}
-        </div>
-
-        {/* Chapter list */}
-        <div className="no-scrollbar grid flex-1 grid-cols-1 content-start gap-2 overflow-y-auto px-6 pb-4 sm:grid-cols-2">
-          {chaptersForSubject.map(c => (
-            <OmrChip key={c.chapter} active={selected.has(c.chapter)} onClick={() => toggle(c.chapter)}>
-              {c.chapter}
-            </OmrChip>
-          ))}
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center gap-2 bg-muted/60 px-6 py-4">
-          <Meta className="flex-1">{selected.size} selected</Meta>
-          <Button variant="ghost" onClick={onDone} className="h-9 rounded-control px-4">Skip</Button>
-          <Button onClick={handleSave} disabled={saving || selected.size === 0} className="h-9 rounded-control px-4">
-            {saving ? 'Saving' : 'Save'}
-            {!saving && <ArrowRight />}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  )
 }
 
 // ─── Main Practice Component ──────────────────────────────────────────────────
@@ -204,7 +130,6 @@ export default function PracticeClient() {
   const [streakCount, setStreakCount]        = useState(0)
   const [showLevelUp, setShowLevelUp]        = useState(false)
   const [levelUpLevel, setLevelUpLevel]      = useState(1)
-  const [showSurvey, setShowSurvey]          = useState(false)
   const [lastReward, setLastReward]          = useState<{ coins: number; xp: number } | null>(null)  // display-only
 
   // recommendation context
@@ -331,7 +256,7 @@ export default function PracticeClient() {
   }, [sessionCount, recentCorrect])
   const fetchRecommended = fetchNext  // alias so advanceToNext/other callers stay unchanged
 
-  // ── Load first question + show survey if needed ───────────────────────────
+  // ── Load first question ───────────────────────────────────────────────────
   useEffect(() => {
     const init = async () => {
       setLoadingQ(true)
@@ -339,9 +264,6 @@ export default function PracticeClient() {
       // Load survey chapters into ref so fetchNext can filter
       const survey = loadSurvey()
       if (survey) surveyChaptersRef.current = survey.chapters
-
-      // Show survey if due (first time or expired)
-      if (shouldShowSurvey()) setShowSurvey(true)
 
       // If a seed question_id was passed (from home preview card), fetch directly
       if (seedQid) {
@@ -883,18 +805,6 @@ export default function PracticeClient() {
           )}
         </AnimatePresence>
       </div>
-
-      {/* Chapter survey modal */}
-      {showSurvey && (
-        <ChapterSurveyModal
-          userId={userId}
-          onDone={() => {
-            setShowSurvey(false)
-            const survey = loadSurvey()
-            if (survey) surveyChaptersRef.current = survey.chapters
-          }}
-        />
-      )}
 
       {/* Buddy modal */}
       <BuddySelectorModal open={buddyModalOpen} currentId={buddyId}
