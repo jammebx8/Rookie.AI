@@ -30,8 +30,8 @@ export async function GET(req: NextRequest) {
     }
 
     const now = new Date();
-    const basePrice = 399;
-    const welcomePrice = 299;
+    const basePrice = 1999;
+    const welcomePrice = 999;
 
     // 1. If user is logged in, check for active custom sale, then 24h welcome sale
     if (user) {
@@ -109,7 +109,7 @@ export async function GET(req: NextRequest) {
         }
       }
 
-      // 3. Past 24 hours and no custom sale -> Standard ₹399 Base Price
+      // 3. Past 24 hours and no custom sale -> Standard ₹1,999 Base Price
       return NextResponse.json({
         basePrice,
         price: basePrice,
@@ -121,7 +121,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Anonymous visitor: standard ₹399 annual price
+    // Anonymous visitor: standard ₹1,999 annual price
     return NextResponse.json({
       basePrice,
       price: basePrice,
@@ -135,8 +135,8 @@ export async function GET(req: NextRequest) {
     console.error('[pricing] error:', err);
     return NextResponse.json(
       {
-        basePrice: 399,
-        price: 399,
+        basePrice: 1999,
+        price: 1999,
         isSaleLive: false,
         endsAt: null,
         saleType: 'none',

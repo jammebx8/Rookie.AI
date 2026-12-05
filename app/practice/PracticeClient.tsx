@@ -33,13 +33,24 @@ import {
   type XPState,
 } from '../../lib/adaptivePractice'
 import { Button } from '@/components/ui/button'
-import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate'
+import { isPhoneGateOpen, notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Bar, Card, Chip, EmptyState, Meta, OmrOption, Skeleton, Tag } from '@/components/rookie/ui'
 import { Define } from '@/components/rookie/define'
 import { useIsDark } from '@/components/rookie/theme'
 import { useConfetti } from '@/components/rookie/stage'
+import { useBuyPass } from '@/components/rookie/sale'
+import RookiePassModal from '@/components/rookie/RookiePassModal'
+import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard'
+import {
+  FREE_DAILY_SOLUTIONS_LIMIT,
+  syncDailyLimitFromDB,
+  checkAndConsumeDailySolutionQuota,
+  hasPassModalShownToday,
+  markPassModalShownToday,
+} from '../../lib/dailyLimit'
+import { getOrGenerateBuddySolution } from '../../lib/buddySolutions'
 import { cn } from '@/lib/utils'
 import {
   BuddySelectorModal, DifficultyTag, ImageModal, LevelUpBadge, OmrChip, SessionSummary, Spinner, StreakModal,
@@ -163,6 +174,9 @@ export default function PracticeClient() {
   const [buddyId, setBuddyId]               = useState(DEFAULT_BUDDY)
   const [solutionBuddyId, setSolutionBuddyId] = useState(DEFAULT_BUDDY)
   const [buddyModalOpen, setBuddyModalOpen] = useState(false)
+  const [hasPass, setHasPass]               = useState<boolean | null>(null)
+  const [isCurrentRestricted, setIsCurrentRestricted] = useState(false)
+  const [showPassModal, setShowPassModal]   = useState(false)
 
   const [aiFollowup, setAIFollowup]         = useState<string | null>(null)
   const [aiFollowupLoading, setAIFollowupLoading] = useState(false)
@@ -249,12 +263,45 @@ export default function PracticeClient() {
       if (!user) return
       setUserId(user.id)
       userIdRef.current = user.id
+      syncDailyLimitFromDB(user.id)
       supabase.from('users').select('rookieCoinsEarned').eq('id', user.id).single()
         .then(({ data }) => { if (data) setRookieCoins(data.rookieCoinsEarned || 0) })
       // Load weak topics for header context chip (non-blocking)
       getWeakTopics(user.id, 2).then(topics => setWeakTopics(topics))
     })
   }, [])
+
+  // ── Check Rookie Pass status + auto-sync ──────────────────────────────────
+  useEffect(() => {
+    let mounted = true
+    let cleanupSync: (() => void) | undefined
+    const checkPass = async () => {
+      try {
+        const { checkUserPaidDirectFromDB, initPassAutoSync } = await import('../../lib/rookiePass')
+        const pass = await checkUserPaidDirectFromDB(userId ?? undefined)
+        if (mounted) setHasPass(pass)
+        cleanupSync = initPassAutoSync(userId ?? undefined)
+      } catch {
+        if (mounted) setHasPass(false)
+      }
+    }
+    checkPass()
+    const handleUpdate = () => { checkPass() }
+    window.addEventListener('rookiePassUpdated', handleUpdate)
+    return () => {
+      mounted = false
+      window.removeEventListener('rookiePassUpdated', handleUpdate)
+      if (cleanupSync) cleanupSync()
+    }
+  }, [userId])
+
+  const openPassModalOnce = useCallback(() => {
+    if (isPhoneGateOpen()) return
+    if (!hasPassModalShownToday(userId)) {
+      markPassModalShownToday(userId)
+      setShowPassModal(true)
+    }
+  }, [userId])
 
   // ── Fetch recommended question ────────────────────────────────────────────
   // Uses adaptive difficulty system from lib/adaptivePractice.ts.
@@ -366,28 +413,48 @@ export default function PracticeClient() {
       const cached = cacheLoad(q.question_id, bId)
       if (cached) return cached
 
-      if (q[col]?.trim()) { cacheSave(q.question_id, bId, q[col]); return q[col] }
-
-      const { data: fresh } = await supabase.from(DB_TABLE).select(col).eq('question_id', q.question_id).single()
-      if ((fresh as any)?.[col]?.trim()) {
-        cacheSave(q.question_id, bId, (fresh as any)[col])
-        return (fresh as any)[col]
-      }
-
-      const res = await axios.post(`${API_BASE}/solution`, {
-        action: 'generate_solution',
-        question_text: q.question_text, option_A: q.option_a, option_B: q.option_b,
-        option_C: q.option_c, option_D: q.option_d, solution: q.solution,
-        correct_option: confirmedAnswer,   // always the resolved answer
-        buddy_id: bId, buddy_name: b.name,
-        buddy_system_prompt: b.systemPrompt,
+      const { solution: aiSol } = await getOrGenerateBuddySolution({
+        question: q,
+        buddyId: bId,
+        buddy: b,
+        dbTable: DB_TABLE,
+        confirmedAnswer,
       })
-      const aiSol = res.data.solution || q.solution || ''
-      cacheSave(q.question_id, bId, aiSol)
-      supabase.from(DB_TABLE).update({ [col]: aiSol }).eq('question_id', q.question_id).then(() => {})
-      return aiSol
+
+      if (aiSol) {
+        cacheSave(q.question_id, bId, aiSol)
+        setQuestion(prev => prev && prev.question_id === q.question_id ? { ...prev, [col]: aiSol } : prev)
+      }
+      return aiSol || q.solution || ''
     } catch { return q.solution || '' }
   }, [])
+
+  const handlePassSuccess = useCallback(async () => {
+    let ok = true
+    if (userId) {
+      const { checkUserPaidDirectFromDB } = await import('../../lib/rookiePass')
+      ok = await checkUserPaidDirectFromDB(userId)
+    }
+    setHasPass(ok)
+    setIsCurrentRestricted(false)
+    setShowPassModal(false)
+    if (question && selectedOption !== null && !solution) {
+      setSolutionRequested(true)
+      setSolutionLoading(true)
+      generateAISolution(question, solutionBuddyId, resolvedCorrectOption || question.correct_option || '').then(aiSol => {
+        setSolution(aiSol)
+        setSolutionLoading(false)
+        setHistory(prev => {
+          if (prev.length === 0) return prev
+          const updated = [...prev]
+          updated[updated.length - 1] = { ...updated[updated.length - 1], solution: aiSol }
+          return updated
+        })
+      })
+    }
+  }, [userId, question, selectedOption, solution, solutionBuddyId, resolvedCorrectOption, generateAISolution])
+
+  const { buy: openCheckout, loading: checkoutLoading } = useBuyPass(handlePassSuccess)
 
   // ── Write attempt to DB + update ability vector ──────────────────────────
   const writeAttempt = async (q: Question, correct: boolean, timeSec: number) => {
@@ -458,10 +525,10 @@ export default function PracticeClient() {
     // ── Streak (fires updateStreak, dispatches 'streakUpdated') ──────────
     await updateStreak()
 
-    // ── Daily count + streak gate ─────────────────────────────────────────
-    const todayKey = `questionsToday_${new Date().toDateString()}`
-    const todayCount = parseInt(localStorage.getItem(todayKey) || '0', 10) + 1
-    localStorage.setItem(todayKey, String(todayCount))
+    // ── Shared 3/day quota check + daily count + streak gate ──────────────
+    const isUserPaid = hasPass === true
+    const quota = checkAndConsumeDailySolutionQuota(q.question_id, isUserPaid)
+    const todayCount = quota.usedCount
 
     // Show streak modal the first time the student crosses 3 questions today
     if (checkStreakGate(todayCount)) {
@@ -523,29 +590,46 @@ export default function PracticeClient() {
     setExcludeIds(newExcludes)
 
     const activeBuddy = buddyId
+    const activeBuddyObj = AI_BUDDIES[activeBuddy] ?? AI_BUDDIES[DEFAULT_BUDDY]
     setSolutionBuddyId(activeBuddy)
     setSolutionRequested(true)
-    setSolutionLoading(true)
 
-    // ── Track solution view + start read timer ────────────────────────────
-    track('solution_viewed', {
-      feature:     'practice',
-      question_id: q.question_id,
-      subject:     q.subject ?? undefined,
-      chapter:     q.chapter ?? undefined,
-    })
-
-    generateAISolution(q, activeBuddy, confirmedAnswer).then(aiSol => {
-      setSolution(aiSol)
+    if (quota.restricted) {
+      setIsCurrentRestricted(true)
       setSolutionLoading(false)
-      setHistory(prev => {
-        if (prev.length === 0) return prev
-        const updated = [...prev]
-        updated[updated.length - 1] = { ...updated[updated.length - 1], solution: aiSol }
-        return updated
+      setSolution('')
+      openPassModalOnce()
+      addToast(`Daily limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`, 'error', 3500)
+    } else {
+      setIsCurrentRestricted(false)
+      setSolutionLoading(true)
+
+      // ── Track solution view + buddy usage ───────────────────────────────
+      track('solution_viewed', {
+        feature:     'practice',
+        question_id: q.question_id,
+        subject:     q.subject ?? undefined,
+        chapter:     q.chapter ?? undefined,
+        metadata:    { buddy_id: activeBuddy, buddy_name: activeBuddyObj.name },
       })
-      setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150)
-    })
+
+      generateAISolution(q, activeBuddy, confirmedAnswer).then(aiSol => {
+        setSolution(aiSol)
+        setSolutionLoading(false)
+        setHistory(prev => {
+          if (prev.length === 0) return prev
+          const updated = [...prev]
+          updated[updated.length - 1] = { ...updated[updated.length - 1], solution: aiSol }
+          return updated
+        })
+        setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150)
+
+        if (!isUserPaid && quota.justHitLimit) {
+          addToast(`🎉 You've completed your ${FREE_DAILY_SOLUTIONS_LIMIT} free questions for today!`, 'coin', 4000)
+          setTimeout(() => openPassModalOnce(), 1500)
+        }
+      })
+    }
 
     if (nextQuestion) {
       const beyondExcludes = [...newExcludes, nextQuestion.question_id]
@@ -623,7 +707,7 @@ export default function PracticeClient() {
     setSelectedOption(null); setPendingOption(null); setIsCorrect(null)
     setResolvedCorrectOption(null)
     setSolution(''); setSolutionRequested(false); setAIFollowup(null)
-    setIntegerAnswer(''); setTimer(0)
+    setIntegerAnswer(''); setTimer(0); setIsCurrentRestricted(false)
   }
 
   // ── MCQ click ─────────────────────────────────────────────────────────────
@@ -818,8 +902,23 @@ export default function PracticeClient() {
         onSelect={id => {
           setBuddyId(id)
           try { localStorage.setItem('selectedBuddy', id) } catch {}
+          track('buddy_selected', {
+            feature: 'practice',
+            metadata: { buddy_id: id, buddy_name: AI_BUDDIES[id]?.name ?? '' },
+          })
           addToast(`Buddy: ${AI_BUDDIES[id]?.name}`, 'info', 1800)
         }}
+      />
+
+      {/* Rookie Pass modal (3/day limit) */}
+      <RookiePassModal
+        isOpen={showPassModal}
+        onClose={() => setShowPassModal(false)}
+        isDark={isDark}
+        addToast={addToast}
+        title={`Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
+        description={`You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations, adaptive practice solutions, and full JEE Advanced access.`}
+        onSuccess={handlePassSuccess}
       />
 
       {/* Session summary */}
@@ -984,9 +1083,18 @@ export default function PracticeClient() {
                   </motion.div>
                 )}
 
-                {/* Solution card — live solution or review history solution */}
+                {/* Solution card — live solution, locked paywall, or review history solution */}
                 {(solutionRequested || isReviewing) && (
                   <div ref={scrollRef}>
+                    {isCurrentRestricted && !isReviewing ? (
+                      <LockedSolutionCard
+                        buddyImage={solutionBuddy.image}
+                        buddyName={solutionBuddy.name}
+                        onUnlock={openCheckout}
+                        loading={checkoutLoading}
+                        onSuccess={handlePassSuccess}
+                      />
+                    ) : (
                     <Card>
                       <div className="mb-4 flex items-center gap-3">
                         <img
@@ -1053,6 +1161,7 @@ export default function PracticeClient() {
                         </motion.div>
                       )}
                     </Card>
+                    )}
                   </div>
                 )}
 

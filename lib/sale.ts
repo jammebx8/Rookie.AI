@@ -3,22 +3,22 @@
  * -----------------------------------
  * Resolves pricing dynamically per user:
  * 1. Active custom sale in public.user_custom_sales (set by admin in rookie-dash)
- * 2. 24-hour welcome sale (₹299) for new users who signed up < 24 hours ago
- * 3. Standard annual price: ₹399 / year once the 24-hour countdown ends
+ * 2. 24-hour welcome sale (₹999) for new users who signed up < 24 hours ago
+ * 3. Standard annual price: ₹1,999 / year once the 24-hour countdown ends
  */
 
 import * as React from 'react';
 import { supabase } from '@/public/src/utils/supabase';
 
-export const BASE_PASS_PRICE = 399;
-export const WELCOME_PASS_PRICE = 299;
+export const BASE_PASS_PRICE = 1999;
+export const WELCOME_PASS_PRICE = 999;
 export const WELCOME_SALE_DURATION_MS = 24 * 3600 * 1000;
 
 export const sale = {
   name: 'Rookie Pass',
   currency: '₹',
-  original: 399,
-  price: 399,
+  original: 1999,
+  price: 1999,
   per: 'year',
   endsAt: '2026-11-17T23:59:59+05:30',
   perks: ['Every JEE Main & Advanced PYQ', 'Unlimited AI solutions', 'Unlimited custom tests'],
@@ -71,7 +71,7 @@ export function computeLocalUserSale(userCreatedAt?: string | null): UserSaleCon
     }
   }
 
-  // Standard annual base price: ₹399
+  // Standard annual base price: ₹1,999
   return {
     price: BASE_PASS_PRICE,
     original,
@@ -272,7 +272,7 @@ export function useUserPricing(): UserSaleConfig {
     };
   }, []);
 
-  // Timer expiry check: flips to ₹399 when countdown ends
+  // Timer expiry check: flips to ₹1,999 when countdown ends
   React.useEffect(() => {
     if (!config.isSaleLive || !config.endsAt) return;
     const endMs = new Date(config.endsAt).getTime();

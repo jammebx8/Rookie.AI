@@ -13,6 +13,7 @@ import { Card, CardHead, Chip, Meta, Page, PageHeader, Row, Section, Skeleton } 
 import { Define } from '@/components/rookie/define';
 import { PassCard, useHasPass } from '@/components/rookie/sale';
 import { initialsOf } from '@/components/rookie/stage';
+import { track } from '@/lib/analytics';
 import { cn } from '@/lib/utils';
 
 // Types
@@ -264,6 +265,11 @@ export default function ProfilePage() {
   const handleSelectBuddy = (buddyId: number) => {
     setSelectedBuddy(buddyId);
     localStorage.setItem('selectedBuddy', buddyId.toString());
+    const picked = aiBuddies.find((b) => b.id === buddyId);
+    track('buddy_selected', {
+      feature: 'profile',
+      metadata: { buddy_id: String(buddyId), buddy_name: picked?.name ?? '' },
+    });
   };
 
   const handleDeleteAccount = async () => {

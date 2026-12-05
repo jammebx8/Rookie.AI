@@ -187,6 +187,12 @@ export interface TestQuestionReview extends TestQuestion {
   correct_option:     string | null
   solution:           string | null
   solution_image_url: string | null
+  buddy_jeetu:        string | null
+  buddy_riya:         string | null
+  buddy_rei:          string | null
+  buddy_ritu:         string | null
+  buddy_shreya:       string | null
+  buddy_neha:         string | null
 }
 
 // ─── In-engine answer map ─────────────────────────────────────────────────────

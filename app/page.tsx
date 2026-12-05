@@ -636,9 +636,9 @@ export default function OnboardingPage() {
             <div className="rk-sec-head" data-reveal>
               <div>
                 <span className="rk-eyebrow" data-tone="sky">Pricing</span>
-                <h2 className="rk-h2">Start free. <span>Go all in for ₹{PASS_PRICE}.</span></h2>
+                <h2 className="rk-h2">Start free. <span>Go all in for ₹{PASS_PRICE.toLocaleString('en-IN')}.</span></h2>
               </div>
-              <p className="rk-lede" style={{ maxWidth: '30ch' }}>About ₹{PASS_PER_MONTH} a month. Less than a samosa and chai.</p>
+              <p className="rk-lede" style={{ maxWidth: '34ch' }}>About ₹{PASS_PER_MONTH} a month — or ₹999/year in your first 24 hours on sign up.</p>
             </div>
             <div className="rk-row rk-prices">
               <article className="rk-price" data-reveal>
@@ -649,7 +649,7 @@ export default function OnboardingPage() {
               </article>
               <article className="rk-price is-pass" data-reveal>
                 <p className="rk-price-name">Rookie Pass <span className="rk-price-badge">Best value</span></p>
-                <p className="rk-price-amt"><strong>₹{PASS_PRICE}</strong>{sale.original > PASS_PRICE && <s className="rk-price-per">₹{sale.original}</s>}<span className="rk-price-per">/ year</span></p>
+                <p className="rk-price-amt"><strong>₹{PASS_PRICE.toLocaleString('en-IN')}</strong>{sale.original > PASS_PRICE && <s className="rk-price-per">₹{sale.original.toLocaleString('en-IN')}</s>}<span className="rk-price-per">/ year</span></p>
                 <ul>{PLAN_PASS.map(x => <li key={x}>{I.check}{x}</li>)}</ul>
                 <a href="#start" onClick={goToSignup} className="rk-btn rk-btn-primary rk-btn-block">Start free, upgrade anytime</a>
               </article>

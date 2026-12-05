@@ -15,7 +15,21 @@ import { Input } from '@/components/ui/input';
 import { Card, Chip, EmptyState, Meta, OmrOption, Page, PageHeader, Tag } from '@/components/rookie/ui';
 import { Define } from '@/components/rookie/define';
 import { useIsDark } from '@/components/rookie/theme';
-import { recordSolvedQuestion } from '@/components/rookie/GlobalPhoneGate';
+import { isPhoneGateOpen, recordSolvedQuestion } from '@/components/rookie/GlobalPhoneGate';
+import { useBuyPass } from '@/components/rookie/sale';
+import RookiePassModal from '@/components/rookie/RookiePassModal';
+import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard';
+import {
+  FREE_DAILY_SOLUTIONS_LIMIT,
+  syncDailyLimitFromDB,
+  checkAndConsumeDailySolutionQuota,
+  hasPassModalShownToday,
+  markPassModalShownToday,
+} from '@/lib/dailyLimit';
+import { getOrGenerateBuddySolution } from '@/lib/buddySolutions';
+import { track } from '@/lib/analytics';
+import { notify } from '@/components/rookie/toast';
+import { supabase } from '@/public/src/utils/supabase';
 import { cn } from '@/lib/utils';
 
 const BOOKMARKS_KEY = 'bookmarkedQuestions';
@@ -136,19 +150,32 @@ function ImageModal({ src, onClose }: { src: string; onClose: () => void }) {
   );
 }
 
+function optLetter(v: string | null | undefined): string {
+  return (v ?? '').replace(/option_?/gi, '').replace(/[^a-dA-D]/g, '').slice(0, 1).toLowerCase();
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Single Question Card — full interactive experience
 // ────────────────────────────────────────────────────────────────────────────
 function QuestionCard({
   q,
   onRemove,
+  hasPass,
+  onOpenPassModal,
+  onUnlock,
+  checkoutLoading,
 }: {
   q: BookmarkedQuestion;
   onRemove: (q: BookmarkedQuestion) => void;
+  hasPass: boolean;
+  onOpenPassModal: () => void;
+  onUnlock: () => void;
+  checkoutLoading: boolean;
 }) {
   const isDark = useIsDark();
   const renderLatex = (text: string | null | undefined) => renderContent(text, isDark);
   const [state, setState] = useState<QuestionState>(defaultState());
+  const [isRestricted, setIsRestricted] = useState(false);
   const [expanded, setExpanded] = useState(true);
   const [imageModal, setImageModal] = useState<string | null>(null);
   const solutionRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +193,26 @@ function QuestionCard({
 
   const patch = (partial: Partial<QuestionState>) =>
     setState((prev) => ({ ...prev, ...partial }));
+
+  // Unlock automatically if user purchases Rookie Pass while viewing a locked card
+  useEffect(() => {
+    const onPassUpdate = () => {
+      if (isRestricted && state.solutionRequested && !state.solution) {
+        setIsRestricted(false);
+        patch({ solutionLoading: true });
+        getOrGenerateBuddySolution({
+          question: q,
+          buddyId,
+          buddy,
+          confirmedAnswer: q.correct_option,
+        }).then(({ solution: aiSol }) => {
+          patch({ solution: aiSol || q.solution, solutionLoading: false, hasTyped: false });
+        });
+      }
+    };
+    window.addEventListener('rookiePassUpdated', onPassUpdate);
+    return () => window.removeEventListener('rookiePassUpdated', onPassUpdate);
+  }, [isRestricted, state.solutionRequested, state.solution, q, buddyId, buddy]);
 
   // ── Check if integer question ────────────────────────────────────────────
   const isIntegerQ = () =>
@@ -185,16 +232,35 @@ function QuestionCard({
     patch({ selectedOption: option });
 
     // correct_option is always present in the DB
-    const correctAnswer = q.correct_option;
+    const isCorrect = optLetter(option) === optLetter(q.correct_option);
+    const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass);
 
-    const isCorrect = option === correctAnswer;
-    patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
     recordSolvedQuestion(q.question_id, {
       correct: isCorrect,
       timeSec: 0,
       chapter: q.chapterTitle || 'Bookmarks',
       subject: q.subjectName || 'Bookmarks',
       imageKey: q.imageKey || 'bookmark',
+    });
+
+    if (quota.restricted) {
+      setIsRestricted(true);
+      patch({ isCorrect, motivationLoading: false, solutionLoading: false, solutionRequested: true, solution: '' });
+      notify.error(`Daily limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`);
+      onOpenPassModal();
+      setTimeout(() => solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
+      return;
+    }
+
+    setIsRestricted(false);
+    patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
+
+    track('solution_viewed', {
+      feature: 'bookmark',
+      question_id: q.question_id,
+      subject: q.subjectName || undefined,
+      chapter: q.chapterTitle || undefined,
+      metadata: { buddy_id: buddyId, buddy_name: buddy.name },
     });
 
     // Motivation in buddy persona
@@ -214,36 +280,22 @@ function QuestionCard({
       });
     }
 
-    // AI solution — use cached solution from sessionStorage or generate fresh based on buddy
+    // AI solution — reads/writes Supabase cache via shared helper
     try {
-      const col = buddy.columnKey;
-      const cacheKey = `rookie_bookmark_sol_${q.question_id}_${buddyId}`;
-      let aiSolution: string = '';
-      try { aiSolution = sessionStorage.getItem(cacheKey) || ''; } catch {}
-      if (!aiSolution && q[col]?.trim()) {
-        aiSolution = q[col];
-        try { sessionStorage.setItem(cacheKey, aiSolution); } catch {}
-      }
-      if (!aiSolution) {
-        const res = await axios.post(`${API_BASE}/solution`, {
-          action: 'generate_solution',
-          question_text: q.question_text,
-          option_A: q.option_a,
-          option_B: q.option_b,
-          option_C: q.option_c,
-          option_D: q.option_d,
-          solution: q.solution,
-          correct_option: q.correct_option,
-          buddy_id: buddyId,
-          buddy_name: buddy.name,
-          buddy_system_prompt: buddy.systemPrompt,
-        });
-        aiSolution = res.data.solution ?? q.solution;
-        try { sessionStorage.setItem(cacheKey, aiSolution); } catch {}
-      }
-      patch({ solution: aiSolution, solutionLoading: false, hasTyped: false });
+      const { solution: aiSolution } = await getOrGenerateBuddySolution({
+        question: q,
+        buddyId,
+        buddy,
+        confirmedAnswer: q.correct_option,
+      });
+      patch({ solution: aiSolution || q.solution, solutionLoading: false, hasTyped: false });
     } catch {
       patch({ solution: q.solution, solutionLoading: false, hasTyped: false });
+    }
+
+    if (!hasPass && quota.justHitLimit) {
+      notify.coin(`🎉 You've completed your ${FREE_DAILY_SOLUTIONS_LIMIT} free questions for today!`);
+      setTimeout(() => onOpenPassModal(), 1500);
     }
 
     setTimeout(
@@ -259,21 +311,40 @@ function QuestionCard({
 
     patch({ selectedOption: 'INTEGER' });
 
-    // correct_option is always present in the DB
     const correctAnswer = q.correct_option;
-
     const u = parseFloat(state.integerAnswer.trim());
     const c = parseFloat(correctAnswer || '');
     const isCorrect =
       !isNaN(u) && !isNaN(c) ? u === c : state.integerAnswer.trim() === (correctAnswer || '').trim();
 
-    patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
+    const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass);
+
     recordSolvedQuestion(q.question_id, {
       correct: isCorrect,
       timeSec: 0,
       chapter: q.chapterTitle || 'Bookmarks',
       subject: q.subjectName || 'Bookmarks',
       imageKey: q.imageKey || 'bookmark',
+    });
+
+    if (quota.restricted) {
+      setIsRestricted(true);
+      patch({ isCorrect, motivationLoading: false, solutionLoading: false, solutionRequested: true, solution: '' });
+      notify.error(`Daily limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`);
+      onOpenPassModal();
+      setTimeout(() => solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
+      return;
+    }
+
+    setIsRestricted(false);
+    patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
+
+    track('solution_viewed', {
+      feature: 'bookmark',
+      question_id: q.question_id,
+      subject: q.subjectName || undefined,
+      chapter: q.chapterTitle || undefined,
+      metadata: { buddy_id: buddyId, buddy_name: buddy.name },
     });
 
     // Motivation in buddy persona
@@ -293,32 +364,22 @@ function QuestionCard({
       });
     }
 
-    // AI solution — use cached solution from sessionStorage or generate fresh based on buddy
+    // AI solution — reads/writes Supabase cache via shared helper
     try {
-      const col = buddy.columnKey;
-      const cacheKey = `rookie_bookmark_sol_${q.question_id}_${buddyId}`;
-      let aiSolution: string = '';
-      try { aiSolution = sessionStorage.getItem(cacheKey) || ''; } catch {}
-      if (!aiSolution && q[col]?.trim()) {
-        aiSolution = q[col];
-        try { sessionStorage.setItem(cacheKey, aiSolution); } catch {}
-      }
-      if (!aiSolution) {
-        const res = await axios.post(`${API_BASE}/solution`, {
-          action: 'generate_solution',
-          question_text: q.question_text,
-          solution: q.solution,
-          correct_option: q.correct_option,
-          buddy_id: buddyId,
-          buddy_name: buddy.name,
-          buddy_system_prompt: buddy.systemPrompt,
-        });
-        aiSolution = res.data.solution ?? q.solution;
-        try { sessionStorage.setItem(cacheKey, aiSolution); } catch {}
-      }
-      patch({ solution: aiSolution, solutionLoading: false, hasTyped: false });
+      const { solution: aiSolution } = await getOrGenerateBuddySolution({
+        question: q,
+        buddyId,
+        buddy,
+        confirmedAnswer: q.correct_option,
+      });
+      patch({ solution: aiSolution || q.solution, solutionLoading: false, hasTyped: false });
     } catch {
       patch({ solution: q.solution, solutionLoading: false, hasTyped: false });
+    }
+
+    if (!hasPass && quota.justHitLimit) {
+      notify.coin(`🎉 You've completed your ${FREE_DAILY_SOLUTIONS_LIMIT} free questions for today!`);
+      setTimeout(() => onOpenPassModal(), 1500);
     }
 
     setTimeout(
@@ -329,6 +390,10 @@ function QuestionCard({
 
   // ── Simpler Explanation ───────────────────────────────────────────────────
   const handleSimpler = async () => {
+    if (isRestricted) {
+      onUnlock();
+      return;
+    }
     patch({ aiFollowupLoading: true, aiFollowup: null });
     try {
       const res = await axios.post(`${API_BASE}/solution`, {
@@ -355,7 +420,7 @@ function QuestionCard({
 
   const optionState = (opt: string): 'idle' | 'right' | 'wrong' => {
     if (state.selectedOption === null) return 'idle';
-    if (opt === q.correct_option?.toLowerCase().trim()) return 'right';
+    if (opt === optLetter(q.correct_option)) return 'right';
     if (state.selectedOption === opt) return 'wrong';
     return 'idle';
   };
@@ -517,6 +582,14 @@ function QuestionCard({
                     ) : null}
 
                     {state.solutionRequested && (
+                      isRestricted ? (
+                        <LockedSolutionCard
+                          buddyImage={buddy.image}
+                          buddyName={buddy.name}
+                          onUnlock={onUnlock}
+                          loading={checkoutLoading}
+                        />
+                      ) : (
                       <div key="solution-card" className="rounded-control bg-muted p-4 sm:p-5">
                         <div className="mb-3 flex items-center gap-2.5">
                           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -574,6 +647,7 @@ function QuestionCard({
                           </div>
                         )}
                       </div>
+                      )
                     )}
                   </>
                 )}
@@ -596,6 +670,28 @@ export default function BookmarkPage() {
   const router = useRouter();
   const [bookmarks, setBookmarks] = useState<BookmarkedQuestion[]>([]);
   const [activeSubject, setActiveSubject] = useState<string>('All');
+  const [userId, setUserId] = useState<string | null>(null);
+  const [hasPass, setHasPass] = useState<boolean>(false);
+  const [showPassModal, setShowPassModal] = useState(false);
+
+  const handlePassSuccess = async () => {
+    try {
+      const { checkUserPaidDirectFromDB } = await import('@/lib/rookiePass');
+      const ok = await checkUserPaidDirectFromDB(userId ?? undefined);
+      setHasPass(ok);
+      setShowPassModal(false);
+    } catch {}
+  };
+
+  const { buy: openCheckout, loading: checkoutLoading } = useBuyPass(handlePassSuccess);
+
+  const openPassModalOnce = () => {
+    if (isPhoneGateOpen()) return;
+    if (!hasPassModalShownToday(userId)) {
+      markPassModalShownToday(userId);
+      setShowPassModal(true);
+    }
+  };
 
   useEffect(() => {
     try {
@@ -606,6 +702,38 @@ export default function BookmarkPage() {
     }
     // Clear the red badge the moment the user opens this page
     clearWrongBadge();
+
+    let mounted = true;
+    let cleanupSync: (() => void) | undefined;
+
+    supabase.auth.getUser().then(async ({ data: { user } }) => {
+      if (!mounted) return;
+      const uid = user?.id ?? null;
+      setUserId(uid);
+      if (uid) syncDailyLimitFromDB(uid);
+      try {
+        const { checkUserPaidDirectFromDB, initPassAutoSync } = await import('@/lib/rookiePass');
+        const pass = await checkUserPaidDirectFromDB(uid ?? undefined);
+        if (mounted) setHasPass(pass);
+        cleanupSync = initPassAutoSync(uid ?? undefined);
+      } catch {
+        if (mounted) setHasPass(false);
+      }
+    });
+
+    const onPassUpdate = async () => {
+      try {
+        const { checkUserPaidDirectFromDB } = await import('@/lib/rookiePass');
+        const pass = await checkUserPaidDirectFromDB();
+        if (mounted) setHasPass(pass);
+      } catch {}
+    };
+    window.addEventListener('rookiePassUpdated', onPassUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener('rookiePassUpdated', onPassUpdate);
+      if (cleanupSync) cleanupSync();
+    };
   }, []);
 
   const subjects = [
@@ -679,11 +807,23 @@ export default function BookmarkPage() {
                 key={`${q.question_id}-${q.chapterTitle}`}
                 q={q}
                 onRemove={handleRemove}
+                hasPass={hasPass}
+                onOpenPassModal={openPassModalOnce}
+                onUnlock={openCheckout}
+                checkoutLoading={checkoutLoading}
               />
             ))}
           </AnimatePresence>
         )}
       </div>
+
+      <RookiePassModal
+        isOpen={showPassModal}
+        onClose={() => setShowPassModal(false)}
+        title={`Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
+        description={`You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations across bookmarks, practice, and PYQs.`}
+        onSuccess={handlePassSuccess}
+      />
     </Page>
   );
 }

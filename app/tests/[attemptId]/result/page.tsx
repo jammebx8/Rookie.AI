@@ -60,7 +60,7 @@ export default function ResultPage() {
         const dbTable = (att.config as Record<string, unknown>)?.dbTable === 'jee_adv' ? 'jee_adv' : 'jee_mains'
         const { data: qRows } = await supabase
           .from(dbTable)
-          .select('question_id,question_text,option_a,option_b,option_c,option_d,option_a_img,option_b_img,option_c_img,option_d_img,question_img_url,correct_option,solution,solution_image_url,subject,chapter,exam_shift')
+          .select('question_id,question_text,option_a,option_b,option_c,option_d,option_a_img,option_b_img,option_c_img,option_d_img,question_img_url,correct_option,solution,solution_image_url,subject,chapter,exam_shift,buddy_jeetu,buddy_riya,buddy_rei,buddy_ritu,buddy_shreya,buddy_neha')
           .in('question_id', qids)
 
         const qRowsSafe = (qRows ?? []) as unknown as Array<Record<string, unknown>>
@@ -87,6 +87,12 @@ export default function ResultPage() {
             correct_option:     (q.correct_option     as string | null) ?? null,
             solution:           (q.solution           as string | null) ?? null,
             solution_image_url: (q.solution_image_url as string | null) ?? null,
+            buddy_jeetu:        (q.buddy_jeetu        as string | null) ?? null,
+            buddy_riya:         (q.buddy_riya         as string | null) ?? null,
+            buddy_rei:          (q.buddy_rei          as string | null) ?? null,
+            buddy_ritu:         (q.buddy_ritu         as string | null) ?? null,
+            buddy_shreya:       (q.buddy_shreya       as string | null) ?? null,
+            buddy_neha:         (q.buddy_neha         as string | null) ?? null,
           }
         }).filter((q): q is import('../../../../features/tests/types').TestQuestionReview => q !== null)
 

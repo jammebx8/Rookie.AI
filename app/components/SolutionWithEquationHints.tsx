@@ -102,7 +102,7 @@ Explain ONLY how this one step was derived, in exactly 2 short lines. No other s
           question_id: questionId,
           subject,
           chapter,
-          metadata:    { latex_len: latex.length },
+          metadata:    { latex_len: latex.length, buddy_id: buddyId, buddy_name: buddyName },
         });
       } catch {
         setHints(prev => ({ ...prev, [latex]: { status: 'error' } }));

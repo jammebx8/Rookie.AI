@@ -3,23 +3,23 @@
 -- Run this in the Supabase SQL editor.
 -- ═══════════════════════════════════════════════════════════════════════════
 
--- 1. Ensure the base price of the annual plan is ₹399 (39900 paise)
+-- 1. Ensure the base price of the annual plan is ₹1,999 (199900 paise)
 UPDATE public.plans
-   SET price_paise = 39900,
+   SET price_paise = 199900,
        display_name = 'Rookie pass yearly'
  WHERE id = 'rookie_pass_yearly';
 
--- Ensure the row exists with ₹399 base price if not already present
+-- Ensure the row exists with ₹1,999 base price if not already present
 INSERT INTO public.plans (id, display_name, price_paise, duration_days, currency, active)
-VALUES ('rookie_pass_yearly', 'Rookie pass yearly', 39900, 365, 'INR', true)
-ON CONFLICT (id) DO UPDATE SET price_paise = 39900, display_name = 'Rookie pass yearly';
+VALUES ('rookie_pass_yearly', 'Rookie pass yearly', 199900, 365, 'INR', true)
+ON CONFLICT (id) DO UPDATE SET price_paise = 199900, display_name = 'Rookie pass yearly';
 
 -- 2. Create the user_custom_sales table for individual user discounts
 CREATE TABLE IF NOT EXISTS public.user_custom_sales (
   id                  uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id             uuid NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE,
   plan_id             text NOT NULL DEFAULT 'rookie_pass_yearly' REFERENCES public.plans(id),
-  custom_price_paise  integer NOT NULL,           -- e.g. 39900 = ₹399, 29900 = ₹299
+  custom_price_paise  integer NOT NULL,           -- e.g. 199900 = ₹1,999, 99900 = ₹999
   starts_at           timestamptz NOT NULL DEFAULT now(),
   expires_at          timestamptz NOT NULL,       -- e.g. now() + interval '24 hours'
   duration_hours      integer NOT NULL DEFAULT 24,

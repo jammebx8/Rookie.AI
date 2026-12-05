@@ -53,42 +53,131 @@ function getVerdict(q: TestQuestionReview, entry: AnswerMap[string] | undefined)
   return normOption(entry!.selected_option) === normOption(q.correct_option) ? 'correct' : 'incorrect'
 }
 
-// ─── Per-chapter breakdown ────────────────────────────────────────────────────
-function ChapterBreakdown({ questions, answers }: {
-  questions: TestQuestionReview[]; answers: AnswerMap
-}) {
-  const chapterMap: Record<string, { correct: number; total: number }> = {}
+// ─── Per-chapter breakdown with questions arranged inside ─────────────────────
+interface ChapterGroup {
+  chapter: string
+  subject: string | null
+  correct: number
+  incorrect: number
+  unattempted: number
+  total: number
+  items: { q: TestQuestionReview; index: number }[]
+}
 
-  for (const q of questions) {
+function ChapterBreakdown({ questions, answers, isDark }: {
+  questions: TestQuestionReview[]; answers: AnswerMap; isDark: boolean
+}) {
+  const chapterMap: Record<string, ChapterGroup> = {}
+
+  questions.forEach((q, index) => {
     const ch = q.chapter ?? 'Unknown'
-    if (!chapterMap[ch]) chapterMap[ch] = { correct: 0, total: 0 }
-    chapterMap[ch].total++
-    if (getVerdict(q, answers[q.question_id]) === 'correct') chapterMap[ch].correct++
-  }
+    if (!chapterMap[ch]) {
+      chapterMap[ch] = {
+        chapter: ch,
+        subject: q.subject ?? null,
+        correct: 0,
+        incorrect: 0,
+        unattempted: 0,
+        total: 0,
+        items: [],
+      }
+    }
+    const group = chapterMap[ch]
+    group.total++
+    const verdict = getVerdict(q, answers[q.question_id])
+    if (verdict === 'correct') group.correct++
+    else if (verdict === 'incorrect') group.incorrect++
+    else group.unattempted++
+    group.items.push({ q, index })
+  })
 
   // Weakest chapters first
-  const sorted = Object.entries(chapterMap).sort(
-    ([, a], [, b]) => a.correct / a.total - b.correct / b.total
+  const sorted = Object.values(chapterMap).sort(
+    (a, b) => a.correct / a.total - b.correct / b.total
   )
 
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
+
+  const allCollapsed = sorted.length > 0 && sorted.every(g => collapsed[g.chapter])
+  const toggleAll = () => {
+    if (allCollapsed) {
+      setCollapsed({})
+    } else {
+      const next: Record<string, boolean> = {}
+      for (const g of sorted) next[g.chapter] = true
+      setCollapsed(next)
+    }
+  }
+
   return (
-    <Section title="Chapter breakdown" text="Correct answers out of questions asked, per chapter. Weakest chapters come first.">
-      <Card className="flex flex-col gap-1.5 p-4 md:p-5">
-        {sorted.map(([ch, s]) => {
-          const pct = Math.round((s.correct / s.total) * 100)
+    <Section
+      title="Chapter breakdown"
+      text="Questions are arranged inside each chapter, weakest first. Tap any question to view options and solution."
+      action={
+        sorted.length > 1 ? (
+          <Button variant="ghost" size="sm" onClick={toggleAll} className="h-8 rounded-control px-2.5 text-meta text-muted-foreground">
+            {allCollapsed ? 'Expand all' : 'Collapse all'}
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {sorted.map((g) => {
+          const pct = Math.round((g.correct / g.total) * 100)
+          const isOpen = !collapsed[g.chapter]
           return (
-            <div key={ch} className="rounded-control bg-muted px-3 py-3 transition hover:bg-secondary">
-              <div className="flex items-center justify-between gap-3">
-                <span className="truncate text-body-sm font-medium text-foreground">{ch}</span>
-                <span className="shrink-0 text-meta font-semibold tabular-nums text-muted-foreground">
-                  {s.correct}/{s.total}
-                </span>
-              </div>
-              <Bar value={pct} className="mt-2 bg-background" />
-            </div>
+            <Card key={g.chapter} className="flex flex-col gap-3 p-4 md:p-5">
+              <button
+                type="button"
+                onClick={() => setCollapsed(prev => ({ ...prev, [g.chapter]: !prev[g.chapter] }))}
+                aria-expanded={isOpen}
+                className="flex w-full flex-col gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-control"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-body font-semibold text-foreground">{g.chapter}</span>
+                    {g.subject && <Tag className="hidden sm:inline-flex shrink-0">{g.subject}</Tag>}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {g.correct > 0 && <Tag tone="right" className="hidden sm:inline-flex tabular-nums">{g.correct} right</Tag>}
+                    {g.incorrect > 0 && <Tag tone="wrong" className="hidden sm:inline-flex tabular-nums">{g.incorrect} wrong</Tag>}
+                    {g.unattempted > 0 && <Tag className="hidden md:inline-flex tabular-nums">{g.unattempted} skipped</Tag>}
+                    <span className="text-meta font-semibold tabular-nums text-muted-foreground">
+                      {g.correct}/{g.total} ({pct}%)
+                    </span>
+                    <ChevronDown className={cn('size-4 text-muted-foreground transition-transform duration-200', isOpen && 'rotate-180')} />
+                  </div>
+                </div>
+                <Bar value={pct} className="bg-muted" />
+              </button>
+
+              <AnimatePresence initial={false}>
+                {isOpen && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: 'auto', opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.2 }}
+                    className="overflow-hidden"
+                  >
+                    <div className="flex flex-col gap-1.5 pt-1">
+                      {g.items.map(({ q, index }) => (
+                        <ReviewItem
+                          key={q.question_id}
+                          q={q}
+                          entry={answers[q.question_id]}
+                          index={index}
+                          isDark={isDark}
+                        />
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </Card>
           )
         })}
-      </Card>
+      </div>
     </Section>
   )
 }
@@ -149,6 +238,14 @@ function ReviewItem({ q, entry, index, isDark }: {
             className="overflow-hidden"
           >
             <div className="flex flex-col gap-4 px-3 pt-1 pb-4 md:pl-14">
+              {/* Question image */}
+              {q.question_img_url && (
+                <div className="flex max-h-56 items-center justify-center overflow-hidden rounded-control bg-white p-2 ring-1 ring-border">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={q.question_img_url} alt="Question illustration" className="max-h-52 max-w-full object-contain" />
+                </div>
+              )}
+
               {/* Options */}
               {!q.is_numerical && (
                 <div className="flex flex-col gap-1.5">
@@ -194,25 +291,44 @@ function ReviewItem({ q, entry, index, isDark }: {
                 </div>
               )}
 
-              {/* Solution */}
-              {q.solution && (
-                <div className="rounded-control bg-card p-4">
-                  <p className="mb-2 text-label font-semibold text-foreground">Solution</p>
-                  <SolutionWithEquationHints
-                    solution={q.solution}
-                    isDark={isDark}
-                    apiBase={API_BASE}
-                    buddyId={buddyId}
-                    buddyName={buddy.name}
-                    buddySystemPrompt={buddy.systemPrompt}
-                    questionText={q.question_text ?? ''}
-                    feature="custom_test"
-                    questionId={q.question_id}
-                    chapter={q.chapter ?? undefined}
-                    className="text-body-sm leading-relaxed text-muted-foreground"
-                  />
-                </div>
-              )}
+              {/* Solution (reuses cached AI buddy solution from Supabase when present, fallback to reference solution) */}
+              {(() => {
+                const cachedBuddySol = (q as unknown as Record<string, string | null | undefined>)[buddy.columnKey]
+                const hasCachedBuddy = typeof cachedBuddySol === 'string' && cachedBuddySol.trim().length > 0
+                const displaySol = hasCachedBuddy ? cachedBuddySol : q.solution
+                if (!displaySol && !q.solution_image_url) return null
+                return (
+                  <div className="rounded-control bg-card p-4">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <p className="text-label font-semibold text-foreground">Solution</p>
+                      {hasCachedBuddy && (
+                        <span className="text-caption text-muted-foreground">Explained by {buddy.name}</span>
+                      )}
+                    </div>
+                    {displaySol && (
+                      <SolutionWithEquationHints
+                        solution={displaySol}
+                        isDark={isDark}
+                        apiBase={API_BASE}
+                        buddyId={buddyId}
+                        buddyName={buddy.name}
+                        buddySystemPrompt={buddy.systemPrompt}
+                        questionText={q.question_text ?? ''}
+                        feature="custom_test"
+                        questionId={q.question_id}
+                        chapter={q.chapter ?? undefined}
+                        className="text-body-sm leading-relaxed text-muted-foreground"
+                      />
+                    )}
+                    {q.solution_image_url && (
+                      <div className="mt-3 flex max-h-56 items-center justify-center overflow-hidden rounded-control bg-white p-2 ring-1 ring-border">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={q.solution_image_url} alt="Solution illustration" className="max-h-52 max-w-full object-contain" />
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
             </div>
           </motion.div>
         )}
@@ -273,17 +389,8 @@ export function ResultView({ result, answers, title, onHome }: Props) {
           <Metric icon={Clock} label="Time taken" text="Time from starting the test to submitting it." value={<span className="text-heading tracking-[-0.03em]">{fmtTime(timeTakenSeconds ?? 0)}</span>} />
         </Row>
 
-        {/* Chapter breakdown */}
-        <ChapterBreakdown questions={questions} answers={answers} />
-
-        {/* Question review */}
-        <Section title="Question review" text="Every question with your answer, the right answer and the solution. Tap one to open it.">
-          <Card className="flex flex-col gap-1.5 p-4 md:p-5">
-            {questions.map((q, i) => (
-              <ReviewItem key={q.question_id} q={q} entry={answers[q.question_id]} index={i} isDark={isDark} />
-            ))}
-          </Card>
-        </Section>
+        {/* Chapter breakdown (questions arranged directly inside each chapter) */}
+        <ChapterBreakdown questions={questions} answers={answers} isDark={isDark} />
 
         <div className="mt-10 flex justify-center">
           <Button variant="secondary" onClick={onHome} className="h-10 rounded-control px-5">
