@@ -8,6 +8,7 @@
  */
 
 import { supabase } from '../public/src/utils/supabase';
+import { ALL_SURVEY_CHAPTERS } from './adaptivePractice';
 
 export interface CompeteQuestion {
   id: string;
@@ -478,48 +479,346 @@ export function normaliseOptionLetter(val: string | null | undefined): string {
   return 'a';
 }
 
-/** Fetches 5 match questions */
-export async function fetchCompeteQuestions(): Promise<CompeteQuestion[]> {
+const COMPETE_QUESTION_SELECT =
+  'id, question, question_id, question_text, option_a, option_b, option_c, option_d, correct_option, exam_shift, solution, question_img_url, option_a_img, option_b_img, option_c_img, option_d_img, subject, chapter';
+
+const COMPETE_SUBJECTS = ['physics', 'chemistry', 'maths'] as const;
+const RECENT_QIDS_STORAGE_KEY = 'rookie_compete_recent_qids_v1';
+const MAX_RECENT_QIDS = 60;
+const MATCH_QUESTION_COUNT = 5;
+const SORT_COLUMNS = ['id', 'question_id', 'exam_shift'] as const;
+
+/** Fisher-Yates shuffle returning a new array */
+function shuffleArray<T>(items: readonly T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function hasNonEmptyValue(val: unknown): boolean {
+  return val !== null && val !== undefined && String(val).trim() !== '';
+}
+
+function isValidMcqAnswer(val: string | null | undefined): boolean {
+  if (!val) return false;
+  const clean = val
+    .toLowerCase()
+    .replace(/option_?/g, '')
+    .replace(/[()\[\].]/g, '')
+    .trim();
+  return ['a', 'b', 'c', 'd', '1', '2', '3', '4'].includes(clean);
+}
+
+interface DbCompeteQuestionRow {
+  id?: string | number | null;
+  question?: string | null;
+  question_id?: string | null;
+  question_text?: string | null;
+  option_a?: string | null;
+  option_b?: string | null;
+  option_c?: string | null;
+  option_d?: string | null;
+  correct_option?: string | null;
+  exam_shift?: string | null;
+  solution?: string | null;
+  question_img_url?: string | null;
+  option_a_img?: string | null;
+  option_b_img?: string | null;
+  option_c_img?: string | null;
+  option_d_img?: string | null;
+  subject?: string | null;
+  chapter?: string | null;
+}
+
+function isValidCompeteRow(q: DbCompeteQuestionRow): boolean {
+  const hasQuestion = hasNonEmptyValue(q.question_text) || hasNonEmptyValue(q.question);
+  const hasAllOptions =
+    (hasNonEmptyValue(q.option_a) || hasNonEmptyValue(q.option_a_img)) &&
+    (hasNonEmptyValue(q.option_b) || hasNonEmptyValue(q.option_b_img)) &&
+    (hasNonEmptyValue(q.option_c) || hasNonEmptyValue(q.option_c_img)) &&
+    (hasNonEmptyValue(q.option_d) || hasNonEmptyValue(q.option_d_img));
+  return hasQuestion && hasAllOptions && isValidMcqAnswer(q.correct_option);
+}
+
+function formatSubjectLabel(subject: string | null | undefined): string {
+  const clean = String(subject || '').trim();
+  if (!clean) return 'Science';
+  return clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+}
+
+function mapDbRowToCompeteQuestion(q: DbCompeteQuestionRow, fallbackIdx: number): CompeteQuestion {
+  return {
+    id: String(q.id ?? `q-${fallbackIdx}`),
+    question_id: String(q.question_id ?? `qid-${fallbackIdx}`),
+    question_text: q.question_text || q.question || '',
+    option_a: q.option_a || 'Option A',
+    option_b: q.option_b || 'Option B',
+    option_c: q.option_c || 'Option C',
+    option_d: q.option_d || 'Option D',
+    correct_option: normaliseOptionLetter(q.correct_option),
+    exam_shift: q.exam_shift || 'JEE Main',
+    solution: q.solution || '',
+    question_img_url: q.question_img_url || undefined,
+    option_a_img: q.option_a_img || undefined,
+    option_b_img: q.option_b_img || undefined,
+    option_c_img: q.option_c_img || undefined,
+    option_d_img: q.option_d_img || undefined,
+    subject: formatSubjectLabel(q.subject),
+    chapter: q.chapter || 'Core Concepts',
+  };
+}
+
+function getRecentCompeteQids(): Set<string> {
+  if (typeof window === 'undefined') return new Set();
   try {
-    const { data: dbQuestions, error } = await supabase
+    const raw = sessionStorage.getItem(RECENT_QIDS_STORAGE_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function recordRecentCompeteQids(qids: string[]): void {
+  if (typeof window === 'undefined' || qids.length === 0) return;
+  try {
+    const existing = Array.from(getRecentCompeteQids());
+    const merged = Array.from(new Set([...existing, ...qids])).slice(-MAX_RECENT_QIDS);
+    sessionStorage.setItem(RECENT_QIDS_STORAGE_KEY, JSON.stringify(merged));
+  } catch {}
+}
+
+function pickRandomSort() {
+  const column = SORT_COLUMNS[Math.floor(Math.random() * SORT_COLUMNS.length)];
+  const ascending = Math.random() < 0.5;
+  return { column, ascending };
+}
+
+async function fetchRandomQuestionForChapter(
+  subject: string,
+  chapter: string,
+  recentQids: Set<string>,
+  excludeQids: Set<string>
+): Promise<CompeteQuestion | null> {
+  try {
+    const sort = pickRandomSort();
+    const { data, error } = await supabase
       .from('jee_mains')
-      .select('id, question, question_id, question_text, option_a, option_b, option_c, option_d, correct_option, exam_shift, solution, question_img_url, option_a_img, option_b_img, option_c_img, option_d_img, subject, chapter')
-      .not('option_a', 'is', null)
+      .select(COMPETE_QUESTION_SELECT)
+      .ilike('subject', subject)
+      .eq('chapter', chapter)
       .not('correct_option', 'is', null)
-      .limit(30);
+      .or('option_a.not.is.null,option_a_img.not.is.null')
+      .order(sort.column, { ascending: sort.ascending })
+      .limit(25);
 
-    if (!error && dbQuestions && dbQuestions.length >= 5) {
-      const valid = dbQuestions
-        .filter((q: any) => (q.question_text || q.question) && (q.option_a || q.option_a_img))
-        .map((q: any, idx: number) => ({
-          id: q.id || `q-${idx}`,
-          question_id: q.question_id || `qid-${idx}`,
-          question_text: q.question_text || q.question || '',
-          option_a: q.option_a || 'Option A',
-          option_b: q.option_b || 'Option B',
-          option_c: q.option_c || 'Option C',
-          option_d: q.option_d || 'Option D',
-          correct_option: normaliseOptionLetter(q.correct_option),
-          exam_shift: q.exam_shift || 'JEE Main',
-          solution: q.solution || '',
-          question_img_url: q.question_img_url || undefined,
-          option_a_img: q.option_a_img || undefined,
-          option_b_img: q.option_b_img || undefined,
-          option_c_img: q.option_c_img || undefined,
-          option_d_img: q.option_d_img || undefined,
-          subject: q.subject || 'Science',
-          chapter: q.chapter || 'Core Concepts',
-        }));
+    if (error || !data || data.length === 0) return null;
 
-      if (valid.length >= 5) {
-        return valid.sort(() => Math.random() - 0.5).slice(0, 5);
+    const valid = (data as DbCompeteQuestionRow[])
+      .filter((row) => isValidCompeteRow(row) && !excludeQids.has(String(row.question_id ?? '')))
+      .map((row, idx) => mapDbRowToCompeteQuestion(row, idx));
+
+    if (valid.length === 0) return null;
+
+    const unseen = valid.filter((q) => !recentQids.has(q.question_id));
+    const pool = unseen.length > 0 ? unseen : valid;
+    return pool[Math.floor(Math.random() * pool.length)];
+  } catch {
+    return null;
+  }
+}
+
+async function fetchRandomQuestionsForSubject(
+  subject: string,
+  recentQids: Set<string>,
+  excludeQids: Set<string>,
+  excludeChapters: Set<string>
+): Promise<CompeteQuestion[]> {
+  try {
+    const sort = pickRandomSort();
+    const { data, error } = await supabase
+      .from('jee_mains')
+      .select(COMPETE_QUESTION_SELECT)
+      .ilike('subject', subject)
+      .not('correct_option', 'is', null)
+      .or('option_a.not.is.null,option_a_img.not.is.null')
+      .order(sort.column, { ascending: sort.ascending })
+      .limit(45);
+
+    if (error || !data || data.length === 0) return [];
+
+    const valid = shuffleArray(
+      (data as DbCompeteQuestionRow[])
+        .filter((row) => isValidCompeteRow(row) && !excludeQids.has(String(row.question_id ?? '')))
+        .map((row, idx) => mapDbRowToCompeteQuestion(row, idx))
+    );
+
+    const freshChapterUnseen = valid.filter(
+      (q) => !recentQids.has(q.question_id) && !excludeChapters.has((q.chapter || '').toLowerCase())
+    );
+    const freshChapterAny = valid.filter(
+      (q) => !excludeChapters.has((q.chapter || '').toLowerCase())
+    );
+    return freshChapterUnseen.length > 0
+      ? freshChapterUnseen
+      : freshChapterAny.length > 0
+      ? freshChapterAny
+      : valid;
+  } catch {
+    return [];
+  }
+}
+
+/** Fetches 5 match questions mixed across all subjects and chapters */
+export async function fetchCompeteQuestions(): Promise<CompeteQuestion[]> {
+  const recentQids = getRecentCompeteQids();
+  const picked: CompeteQuestion[] = [];
+  const usedQids = new Set<string>();
+  const usedChapters = new Set<string>();
+
+  const tryAccept = (q: CompeteQuestion | null | undefined): boolean => {
+    if (!q || usedQids.has(q.question_id)) return false;
+    const chKey = `${(q.subject || '').toLowerCase()}::${(q.chapter || '').toLowerCase()}`;
+    if (usedChapters.has(chKey)) return false;
+    usedQids.add(q.question_id);
+    usedChapters.add(chKey);
+    picked.push(q);
+    return true;
+  };
+
+  try {
+    // Group all known chapters by subject and sample 2 random chapters per subject
+    const chaptersBySubject: Record<string, string[]> = {
+      physics: [],
+      chemistry: [],
+      maths: [],
+    };
+    for (const entry of ALL_SURVEY_CHAPTERS) {
+      const subj = entry.subject.toLowerCase();
+      if (chaptersBySubject[subj]) {
+        chaptersBySubject[subj].push(entry.chapter);
+      }
+    }
+
+    const sampledChaptersBySubject: Record<string, string[]> = {};
+    const primaryTasks: Array<{ subject: string; promise: Promise<CompeteQuestion | null> }> = [];
+
+    for (const subject of shuffleArray(COMPETE_SUBJECTS)) {
+      const shuffledChapters = shuffleArray(chaptersBySubject[subject] || []);
+      sampledChaptersBySubject[subject] = shuffledChapters;
+      const targetChapters = shuffledChapters.slice(0, 2);
+      for (const chapter of targetChapters) {
+        primaryTasks.push({
+          subject,
+          promise: fetchRandomQuestionForChapter(subject, chapter, recentQids, usedQids),
+        });
+      }
+    }
+
+    const primaryResults = await Promise.all(
+      primaryTasks.map(async (t) => ({ subject: t.subject, question: await t.promise }))
+    );
+
+    // First guarantee at least 1 question from each subject (Physics, Chemistry, Maths)
+    const subjectSelected = new Set<string>();
+    const extras: CompeteQuestion[] = [];
+    for (const res of primaryResults) {
+      if (!res.question) continue;
+      if (!subjectSelected.has(res.subject)) {
+        if (tryAccept(res.question)) {
+          subjectSelected.add(res.subject);
+        }
+      } else {
+        extras.push(res.question);
+      }
+    }
+
+    // Fill remaining slots (up to 5) from the other sampled chapters
+    for (const q of shuffleArray(extras)) {
+      if (picked.length >= MATCH_QUESTION_COUNT) break;
+      tryAccept(q);
+    }
+
+    // Second pass if any chapter returned no valid MCQ: sample fresh chapters or subject-wide
+    if (picked.length < MATCH_QUESTION_COUNT) {
+      const missingSubjects = COMPETE_SUBJECTS.filter((s) => !subjectSelected.has(s));
+      const refillSubjects = [
+        ...missingSubjects,
+        ...shuffleArray(COMPETE_SUBJECTS).filter((s) => !missingSubjects.includes(s)),
+      ];
+
+      const fallbackChapterPromises: Promise<CompeteQuestion | null>[] = [];
+      for (const subj of refillSubjects) {
+        const remainingChapters = (sampledChaptersBySubject[subj] || []).slice(2, 4);
+        for (const ch of remainingChapters) {
+          fallbackChapterPromises.push(
+            fetchRandomQuestionForChapter(subj, ch, recentQids, usedQids)
+          );
+        }
+      }
+
+      const fallbackChapterResults = await Promise.all(fallbackChapterPromises);
+      for (const q of shuffleArray(fallbackChapterResults)) {
+        if (picked.length >= MATCH_QUESTION_COUNT) break;
+        tryAccept(q);
+      }
+    }
+
+    // Subject-wide fallback if still under 5
+    if (picked.length < MATCH_QUESTION_COUNT) {
+      const subjectBatches = await Promise.all(
+        shuffleArray(COMPETE_SUBJECTS).map(async (subj) => ({
+          subject: subj,
+          questions: await fetchRandomQuestionsForSubject(
+            subj,
+            recentQids,
+            usedQids,
+            new Set(picked.map((p) => (p.chapter || '').toLowerCase()))
+          ),
+        }))
+      );
+
+      // Prioritize any subject not yet represented in picked
+      const presentSubjects = new Set(picked.map((p) => (p.subject || '').toLowerCase()));
+      for (const batch of subjectBatches) {
+        if (picked.length >= MATCH_QUESTION_COUNT) break;
+        if (!presentSubjects.has(batch.subject) && batch.questions.length > 0) {
+          if (tryAccept(batch.questions[0])) {
+            presentSubjects.add(batch.subject);
+          }
+        }
+      }
+
+      // Fill any remaining slots across subjects
+      for (const batch of subjectBatches) {
+        for (const q of batch.questions) {
+          if (picked.length >= MATCH_QUESTION_COUNT) break;
+          tryAccept(q);
+        }
       }
     }
   } catch (err) {
     console.warn('Falling back to curated questions for Compete:', err);
   }
 
-  return [...CURATED_COMPETE_QUESTIONS].sort(() => Math.random() - 0.5).slice(0, 5);
+  // Pad with curated multi-subject questions if DB returned fewer than 5
+  if (picked.length < MATCH_QUESTION_COUNT) {
+    for (const cq of shuffleArray(CURATED_COMPETE_QUESTIONS)) {
+      if (picked.length >= MATCH_QUESTION_COUNT) break;
+      if (!usedQids.has(cq.question_id)) {
+        usedQids.add(cq.question_id);
+        picked.push(cq);
+      }
+    }
+  }
+
+  const finalQuestions = shuffleArray(picked).slice(0, MATCH_QUESTION_COUNT);
+  recordRecentCompeteQids(finalQuestions.map((q) => q.question_id));
+  return finalQuestions;
 }
 
 /**
