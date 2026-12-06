@@ -30,6 +30,8 @@ interface CompeteBattleProps {
   ) => void;
 }
 
+const QUESTION_DURATION_SEC = 60;
+
 export function CompeteBattle({
   questions,
   opponent,
@@ -61,7 +63,7 @@ export function CompeteBattle({
   const [battleHardBlocked, setBattleHardBlocked] = useState(false);
 
   // Timer
-  const [timer, setTimer] = useState(45);
+  const [timer, setTimer] = useState(QUESTION_DURATION_SEC);
   const questionStartRef = useRef<number>(Date.now());
   const timerIntervalRef = useRef<any>(null);
   const botTimeoutRef = useRef<any>(null);
@@ -164,7 +166,7 @@ export function CompeteBattle({
           setOpponentLocked(false);
           setOpponentTimeSec(null);
           setIsRevealing(false);
-          setTimer(45);
+          setTimer(QUESTION_DURATION_SEC);
 
           setCurrentIdx((i) => i + 1);
         } else {
@@ -205,9 +207,9 @@ export function CompeteBattle({
     setOpponentLocked(false);
     setOpponentTimeSec(null);
     setIsRevealing(false);
-    setTimer(45);
+    setTimer(QUESTION_DURATION_SEC);
 
-    const plannedBotTime = matchPlan.botResponseTimesSec[currentIdx] || 11;
+    const plannedBotTime = matchPlan.botResponseTimesSec[currentIdx] || 28;
 
     // Bot solve timer
     botTimeoutRef.current = setTimeout(() => {
@@ -222,7 +224,7 @@ export function CompeteBattle({
       }
     }, plannedBotTime * 1000);
 
-    // 45s countdown timer
+    // 60s countdown timer
     timerIntervalRef.current = setInterval(() => {
       setTimer((prev) => {
         if (prev <= 1) {
@@ -281,13 +283,21 @@ export function CompeteBattle({
       startReveal(optKey, timeSpentSec);
     } else {
       // User answered BEFORE opponent!
-      // Schedule opponent to lock in after a short suspenseful delay (1.8s - 3s)
+      // Wait a natural, varied duration based on the opponent's planned solve time (capped so user isn't stuck waiting too long)
       clearTimeout(botTimeoutRef.current);
-      const remainingDelay = Math.max(1800, Math.min(3200, 2000 + Math.random() * 1000));
+      const elapsedMs = Date.now() - questionStartRef.current;
+      const plannedTotalMs = (matchPlan.botResponseTimesSec[currentIdx] || 28) * 1000;
+      const remainingPlannedMs = Math.max(1500, plannedTotalMs - elapsedMs);
+      const naturalCapMs = 2600 + Math.random() * 5400; // 2.6s - 8.0s varied wait
+      const remainingDelay = Math.min(remainingPlannedMs, naturalCapMs);
       botTimeoutRef.current = setTimeout(() => {
         opponentLockedRef.current = true;
         setOpponentLocked(true);
-        setOpponentTimeSec(timeSpentSec + Math.round(remainingDelay / 1000));
+        const oppSec = Math.min(
+          QUESTION_DURATION_SEC,
+          Math.max(timeSpentSec + 1, Math.round((elapsedMs + remainingDelay) / 1000))
+        );
+        setOpponentTimeSec(oppSec);
         startReveal(optKey, timeSpentSec);
       }, remainingDelay);
     }
@@ -295,10 +305,19 @@ export function CompeteBattle({
 
   // Time expired
   const handleTimeExpired = () => {
-    if (userLockedRef.current || isRevealing) return;
+    if (isRevealing) return;
+    clearTimeout(botTimeoutRef.current);
+    if (userLockedRef.current) {
+      opponentLockedRef.current = true;
+      setOpponentLocked(true);
+      setOpponentTimeSec(QUESTION_DURATION_SEC);
+      const uTime = Math.max(1, Math.round((Date.now() - questionStartRef.current) / 1000));
+      startReveal(selectedOptRef.current, Math.min(QUESTION_DURATION_SEC, uTime));
+      return;
+    }
     userLockedRef.current = true;
     opponentLockedRef.current = true;
-    startReveal(null, 45);
+    startReveal(null, QUESTION_DURATION_SEC);
   };
 
   // Keyboard shortcut listener for 1, 2, 3, 4

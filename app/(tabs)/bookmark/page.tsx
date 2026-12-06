@@ -32,6 +32,7 @@ import { getOrGenerateBuddySolution } from '@/lib/buddySolutions';
 import { track } from '@/lib/analytics';
 import { notify } from '@/components/rookie/toast';
 import { supabase } from '@/public/src/utils/supabase';
+import { competeAudio } from '@/lib/competeAudio';
 import { cn } from '@/lib/utils';
 
 const BOOKMARKS_KEY = 'bookmarkedQuestions';
@@ -240,6 +241,8 @@ function QuestionCard({
 
     // correct_option is always present in the DB
     const isCorrect = optLetter(option) === optLetter(q.correct_option);
+    if (isCorrect) competeAudio.playCorrect();
+    else competeAudio.playWrong();
     const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass);
 
     recordSolvedQuestion(q.question_id, {
@@ -328,6 +331,8 @@ function QuestionCard({
     const c = parseFloat(correctAnswer || '');
     const isCorrect =
       !isNaN(u) && !isNaN(c) ? u === c : state.integerAnswer.trim() === (correctAnswer || '').trim();
+    if (isCorrect) competeAudio.playCorrect();
+    else competeAudio.playWrong();
 
     const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass);
 

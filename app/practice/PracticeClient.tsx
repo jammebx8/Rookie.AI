@@ -40,6 +40,7 @@ import { useBuyPass } from '@/components/rookie/sale'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard'
 import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard'
+import { competeAudio } from '@/lib/competeAudio'
 import {
   FREE_DAILY_SOLUTIONS_LIMIT,
   syncDailyLimitFromDB,
@@ -446,6 +447,8 @@ export default function PracticeClient() {
     correct: boolean, timeSpent: number, q: Question, optKey: string,
     confirmedAnswer: string
   ) => {
+    if (correct) competeAudio.playCorrect()
+    else competeAudio.playWrong()
     const diff  = currentDifficulty
     const coins = correct ? Math.min((timeSpent <= 30 ? 5 : timeSpent <= 60 ? 4 : timeSpent <= 90 ? 3 : timeSpent <= 120 ? 2 : 1) + 5, 10) : 0
     const xp    = computeXP(correct, diff, timeSpent)

@@ -330,91 +330,98 @@ export async function pickOpponent(userCoins: number, userElo: number = 1200): P
 
 /**
  * Fetches the real platform leaderboard from Rookie's database.
- * Orders users by real-time rookieCoinsEarned.
+ * Orders users by real-time rookieCoinsEarned and returns full list + exact user rank.
  */
 export async function fetchPlatformLeaderboard(
   currentUserId?: string | null,
   currentUserCoins: number = 0,
   currentUserName: string = 'You',
   currentUserAvatar?: string | null
-): Promise<{ leaderboard: PlatformLeaderboardEntry[]; userRank: number }> {
+): Promise<{ leaderboard: PlatformLeaderboardEntry[]; userRank: number; totalUsers: number }> {
+  interface RawLeaderboardUser {
+    id: string | number;
+    name?: string | null;
+    avatar_url?: string | null;
+    rookieCoinsEarned?: number | string | null;
+    exam?: string | null;
+  }
+
+  const buildRankedList = (rawRows: RawLeaderboardUser[]): { leaderboard: PlatformLeaderboardEntry[]; userRank: number; totalUsers: number } => {
+    let userFound = false;
+
+    const mapped: PlatformLeaderboardEntry[] = rawRows.map((u) => {
+      const isMe = currentUserId
+        ? u.id === currentUserId
+        : typeof u.name === 'string' && u.name.trim().toLowerCase() === currentUserName.trim().toLowerCase();
+      if (isMe) userFound = true;
+
+      const cleanName = (u.name || 'Learner').trim();
+      const hasPhoto = typeof u.avatar_url === 'string' && u.avatar_url.startsWith('https://');
+      const dbCoins = typeof u.rookieCoinsEarned === 'number' ? u.rookieCoinsEarned : Number(u.rookieCoinsEarned) || 0;
+
+      return {
+        rank: 0,
+        id: String(u.id),
+        name: isMe ? `${cleanName} (You)` : cleanName,
+        avatar_url: hasPhoto ? u.avatar_url : generateSvgAvatar(cleanName),
+        rookieCoinsEarned: isMe ? currentUserCoins : dbCoins,
+        exam: u.exam || 'JEE Main',
+        isUser: isMe,
+      };
+    });
+
+    if (!userFound) {
+      mapped.push({
+        rank: 0,
+        id: currentUserId || 'me',
+        name: `${currentUserName} (You)`,
+        avatar_url: currentUserAvatar || generateSvgAvatar(currentUserName),
+        rookieCoinsEarned: currentUserCoins,
+        exam: 'JEE Main',
+        isUser: true,
+      });
+    }
+
+    mapped.sort((a, b) => b.rookieCoinsEarned - a.rookieCoinsEarned);
+    mapped.forEach((m, i) => { m.rank = i + 1; });
+
+    const userRank = Math.max(1, mapped.findIndex((m) => m.isUser) + 1);
+    return { leaderboard: mapped, userRank, totalUsers: mapped.length };
+  };
+
+  try {
+    if (typeof window !== 'undefined') {
+      const res = await fetch('/api/leaderboard?exam=All', { cache: 'no-store' });
+      if (res.ok) {
+        const json = await res.json();
+        if (Array.isArray(json?.users) && json.users.length > 0) {
+          return buildRankedList(json.users);
+        }
+      }
+    }
+  } catch {}
+
   try {
     const { data, error } = await supabase
       .from('users')
       .select('id, name, avatar_url, rookieCoinsEarned, exam')
-      .order('rookieCoinsEarned', { ascending: false })
-      .limit(30);
+      .order('rookieCoinsEarned', { ascending: false });
 
     if (!error && data && data.length > 0) {
-      let userFound = false;
-      let userRank = 1;
-
-      const mapped: PlatformLeaderboardEntry[] = data.map((u: any, idx: number) => {
-        const isMe = currentUserId ? u.id === currentUserId : u.name?.toLowerCase() === currentUserName.toLowerCase();
-        if (isMe) {
-          userFound = true;
-          userRank = idx + 1;
-        }
-
-        const cleanName = (u.name || 'Learner').trim();
-        const hasPhoto = u.avatar_url && u.avatar_url.startsWith('https://');
-
-        return {
-          rank: idx + 1,
-          id: u.id,
-          name: isMe ? `${cleanName} (You)` : cleanName,
-          avatar_url: hasPhoto ? u.avatar_url : generateSvgAvatar(cleanName),
-          rookieCoinsEarned: isMe ? Math.max(u.rookieCoinsEarned || 0, currentUserCoins) : (u.rookieCoinsEarned || 0),
-          exam: u.exam || 'JEE Main',
-          isUser: isMe,
-        };
-      });
-
-      if (!userFound) {
-        // Insert user into appropriate rank based on currentUserCoins
-        userRank = mapped.filter((m) => m.rookieCoinsEarned > currentUserCoins).length + 1;
-        mapped.push({
-          rank: userRank,
-          id: currentUserId || 'me',
-          name: `${currentUserName} (You)`,
-          avatar_url: currentUserAvatar || generateSvgAvatar(currentUserName),
-          rookieCoinsEarned: currentUserCoins,
-          exam: 'JEE Main',
-          isUser: true,
-        });
-        mapped.sort((a, b) => b.rookieCoinsEarned - a.rookieCoinsEarned);
-        mapped.forEach((m, i) => { m.rank = i + 1; });
-      }
-
-      return { leaderboard: mapped.slice(0, 15), userRank };
+      return buildRankedList(data);
     }
   } catch {}
 
   // Fallback platform leaderboard
-  const fallbackList: PlatformLeaderboardEntry[] = DB_STUDENT_NAMES.slice(0, 8).map((name, i) => ({
-    rank: i + 1,
+  const fallbackRows = DB_STUDENT_NAMES.slice(0, 12).map((name, i) => ({
     id: `u_${i}`,
     name,
     avatar_url: generateSvgAvatar(name),
-    rookieCoinsEarned: Math.max(50, 600 - i * 45),
+    rookieCoinsEarned: Math.max(40, 600 - i * 45),
     exam: 'JEE Main',
-    isUser: false,
   }));
 
-  const userRank = fallbackList.filter((m) => m.rookieCoinsEarned > currentUserCoins).length + 1;
-  fallbackList.push({
-    rank: userRank,
-    id: currentUserId || 'me',
-    name: `${currentUserName} (You)`,
-    avatar_url: currentUserAvatar || generateSvgAvatar(currentUserName),
-    rookieCoinsEarned: currentUserCoins,
-    exam: 'JEE Main',
-    isUser: true,
-  });
-  fallbackList.sort((a, b) => b.rookieCoinsEarned - a.rookieCoinsEarned);
-  fallbackList.forEach((m, i) => { m.rank = i + 1; });
-
-  return { leaderboard: fallbackList, userRank };
+  return buildRankedList(fallbackRows);
 }
 
 /** Retention plan: determines bot mistakes and distinct solve times */
@@ -454,11 +461,23 @@ export function computeMatchPlan(userStats: CompeteUserStats): MatchRetentionPla
     botMistakes = [1, 3];
   }
 
-  // Realistic solve times (8s to 18s)
+  // Realistic, varied solve times across a 60s JEE/NEET question timer (14s to 52s)
   const botTimes = [0, 1, 2, 3, 4].map((idx) => {
-    const base = botMistakes.includes(idx) ? 14 : 10;
-    const jitter = Math.floor(Math.random() * 5) - 2;
-    return Math.max(7, Math.min(20, base + jitter));
+    const isMistake = botMistakes.includes(idx);
+    const roll = Math.random();
+    if (isMistake) {
+      // Either rushed wrong guess (14-22s) or struggled before picking wrong (27-52s)
+      return roll < 0.25
+        ? 14 + Math.floor(Math.random() * 9)
+        : 27 + Math.floor(Math.random() * 26);
+    }
+    if (roll < 0.22) {
+      return 15 + Math.floor(Math.random() * 8); // quick conceptual solve (15-22s)
+    }
+    if (roll < 0.72) {
+      return 23 + Math.floor(Math.random() * 16); // standard multi-step solve (23-38s)
+    }
+    return 39 + Math.floor(Math.random() * 14); // longer calculation (39-52s)
   });
 
   return {
@@ -862,7 +881,7 @@ export async function processMatchEloAndCoins(
   // 2. Rookie Coins Calculation
   let coinsDelta = 0;
   if (won) {
-    const speedBonus = Math.max(0, Math.min(10, Math.round((25 - avgTimeSec) / 2)));
+    const speedBonus = Math.max(0, Math.min(10, Math.round((40 - avgTimeSec) / 3)));
     coinsDelta = 25 + speedBonus;
   } else if (tied) {
     coinsDelta = 10;

@@ -37,22 +37,33 @@ export function CompeteMatchmaking({
       setCandidates(pool);
     });
 
-    // Animate revolving wheel of real avatars
+    // Animate revolving wheel of real avatars with slight organic cadence
     const interval = setInterval(() => {
       setActiveWheelIndex((prev) => prev + 1);
       competeAudio.playTick();
-    }, 420);
+    }, 450);
 
-    // Realistic multi-stage matchmaking
+    // Randomize total matchmaking duration (7.5s - 14s) so it feels organic and real
+    const totalSearchMs = 7500 + Math.floor(Math.random() * 6500);
+    const stage1Ms = Math.round(totalSearchMs * (0.26 + Math.random() * 0.08));
+    const stage2Ms = Math.round(totalSearchMs * (0.55 + Math.random() * 0.09));
+    const stage3Ms = Math.round(totalSearchMs * (0.82 + Math.random() * 0.07));
+
+    let postFoundTimeout: ReturnType<typeof setTimeout> | null = null;
+
     const t1 = setTimeout(() => {
-      setStatusMessage('Evaluating rating and syllabus match...');
-    }, 1800);
+      setStatusMessage('Scanning active contenders near your level...');
+    }, stage1Ms);
 
     const t2 = setTimeout(() => {
-      setStatusMessage('Opponent located! Establishing connection...');
-    }, 3600);
+      setStatusMessage('Evaluating syllabus and speed match...');
+    }, stage2Ms);
 
-    const t3 = setTimeout(async () => {
+    const t3 = setTimeout(() => {
+      setStatusMessage('Opponent located! Establishing connection...');
+    }, stage3Ms);
+
+    const t4 = setTimeout(async () => {
       clearInterval(interval);
       const chosenOpponent = await pickOpponent(userCoins, userElo);
       setMatchFoundOpponent(chosenOpponent);
@@ -65,19 +76,23 @@ export function CompeteMatchmaking({
           opponentName: chosenOpponent.name,
           opponentCoins: chosenOpponent.coins,
           opponentElo: chosenOpponent.elo,
+          searchDurationMs: totalSearchMs,
         },
       });
 
-      setTimeout(() => {
+      const handoffDelay = 950 + Math.floor(Math.random() * 450);
+      postFoundTimeout = setTimeout(() => {
         onMatchFound(chosenOpponent);
-      }, 900);
-    }, 5000);
+      }, handoffDelay);
+    }, totalSearchMs);
 
     return () => {
       clearInterval(interval);
       clearTimeout(t1);
       clearTimeout(t2);
       clearTimeout(t3);
+      clearTimeout(t4);
+      if (postFoundTimeout) clearTimeout(postFoundTimeout);
     };
   }, [userCoins, userElo, onMatchFound]);
 
@@ -116,7 +131,6 @@ export function CompeteMatchmaking({
         <div className="mt-0.5 flex items-center gap-1 font-bold text-amber-400 text-xs sm:text-sm">
           <Coins className="size-3.5 text-amber-400" />
           <span className="tabular-nums">{userCoins.toLocaleString('en-IN')}</span>
-          <span className="text-slate-400 text-[10px] ml-1">Elo {userElo}</span>
         </div>
       </motion.div>
 

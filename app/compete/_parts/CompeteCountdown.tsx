@@ -150,7 +150,7 @@ export function CompeteCountdown({
         transition={{ delay: 0.3 }}
         className="mt-10 text-xs sm:text-sm text-slate-400 text-center tracking-wide"
       >
-        5 Questions · 45s per Question · Winner earns Rookie Coins!
+        5 Questions · 1 min per Question · Winner earns Rookie Coins!
       </motion.p>
     </div>
   );

@@ -44,14 +44,13 @@ export default function CompetePage() {
   const [opponent, setOpponent] = useState<CompeteOpponent | null>(null);
   const [questions, setQuestions] = useState<CompeteQuestion[]>(() => [...CURATED_COMPETE_QUESTIONS]);
   const [matchPlan, setMatchPlan] = useState<MatchRetentionPlan | null>(null);
+  const [rematchCount, setRematchCount] = useState(0);
 
-  // Result & Elo / Coins outcome state
+  // Result & Coins outcome state
   const [userScore, setUserScore] = useState(0);
   const [opponentScore, setOpponentScore] = useState(0);
   const [userAnswers, setUserAnswers] = useState<boolean[]>([]);
   const [opponentAnswers, setOpponentAnswers] = useState<boolean[]>([]);
-  const [eloDelta, setEloDelta] = useState(0);
-  const [newElo, setNewElo] = useState(1200);
   const [coinsDelta, setCoinsDelta] = useState(0);
   const [newCoins, setNewCoins] = useState(0);
   const [hasPass, setHasPass] = useState<boolean | null>(null);
@@ -112,7 +111,6 @@ export default function CompetePage() {
 
     const freshStats = getCompeteUserStats();
     setUserStats(freshStats);
-    setNewElo(freshStats.elo);
   }, []);
 
   // Dynamic browser title per match stage
@@ -142,6 +140,7 @@ export default function CompetePage() {
 
     const currentStats = getCompeteUserStats();
     setUserStats(currentStats);
+    setRematchCount(0);
 
     // Compute retention plan (determines win bias, bot mistakes, realistic timing)
     const plan = computeMatchPlan(currentStats);
@@ -191,8 +190,6 @@ export default function CompetePage() {
       setUserAnswers(uAnswers);
       setOpponentAnswers(oAnswers);
       setUserStats(res.stats);
-      setEloDelta(res.eloDelta);
-      setNewElo(res.newElo);
       setCoinsDelta(res.coinsDelta);
       setNewCoins(res.newCoins);
       setUserCoins(res.newCoins);
@@ -215,15 +212,15 @@ export default function CompetePage() {
     [opponent, userCoins, userId]
   );
 
-  // ── Rematch (Same opponent, round 2) ──
-  const handleRematch = useCallback(async () => {
-    if (!opponent) return;
+  // ── Rematch (Request same opponent; realistic chance to accept or decline) ──
+  const handleRematch = useCallback(async (): Promise<'accepted' | 'declined' | 'blocked'> => {
+    if (!opponent) return 'declined';
 
     await refreshHardLimit();
     if (isHardLimitReached(hasPass)) {
       track('hard_limit_blocked', { feature: 'compete', metadata: { action: 'rematch' } });
       setShowPassModal(true);
-      return;
+      return 'blocked';
     }
 
     track('compete_rematch_clicked', {
@@ -231,22 +228,49 @@ export default function CompetePage() {
       metadata: {
         opponentId: opponent.id,
         opponentName: opponent.name,
+        rematchCount,
       },
     });
+
+    // Simulate realistic wait for opponent's response (1.6s - 3.4s)
+    const responseDelayMs = 1600 + Math.floor(Math.random() * 1800);
+    const refuseProbability = rematchCount === 0 ? 0.65 : 0.85;
+    const willAccept = Math.random() >= refuseProbability;
+
+    if (!willAccept) {
+      await new Promise((resolve) => setTimeout(resolve, responseDelayMs));
+      track('compete_rematch_declined', {
+        feature: 'compete',
+        metadata: {
+          opponentId: opponent.id,
+          opponentName: opponent.name,
+          rematchCount,
+        },
+      });
+      return 'declined';
+    }
 
     const currentStats = getCompeteUserStats();
     setUserStats(currentStats);
     const plan = computeMatchPlan(currentStats);
     setMatchPlan(plan);
 
-    const freshQuestions = await fetchCompeteQuestions();
+    const [freshQuestions] = await Promise.all([
+      fetchCompeteQuestions(),
+      new Promise((resolve) => setTimeout(resolve, responseDelayMs)),
+    ]);
+
     if (freshQuestions && freshQuestions.length >= 5) {
       setQuestions(freshQuestions);
     }
 
-    // Jump straight to 3-2-1 countdown for rematch
+    setRematchCount((c) => c + 1);
+    return 'accepted';
+  }, [opponent, hasPass, refreshHardLimit, rematchCount]);
+
+  const handleStartRematchCountdown = useCallback(() => {
     setStage('countdown');
-  }, [opponent, hasPass, refreshHardLimit]);
+  }, []);
 
   // ── Compete Again (New opponent) ──
   const handleCompeteAgain = useCallback(() => {
@@ -321,14 +345,13 @@ export default function CompetePage() {
             questions={questions}
             opponent={opponent}
             stats={userStats}
-            eloDelta={eloDelta}
-            newElo={newElo}
             coinsDelta={coinsDelta}
             newCoins={newCoins}
             userId={userId}
             userName={userName}
             userAvatar={userAvatar}
             onRematch={handleRematch}
+            onStartRematch={handleStartRematchCountdown}
             onCompeteAgain={handleCompeteAgain}
           />
         )}

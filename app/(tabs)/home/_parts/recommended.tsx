@@ -17,6 +17,7 @@ import { checkAndConsumeDailySolutionQuota, isHardLimitReached, useHardLimitStat
 import { track } from '@/lib/analytics';
 import RookiePassModal from '@/components/rookie/RookiePassModal';
 import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard';
+import { competeAudio } from '@/lib/competeAudio';
 
 function renderLatex(text: string | null | undefined, isDark = true) {
   return renderContent(text, isDark);
@@ -124,6 +125,8 @@ export function RecommendedQuestionCard() {
       v?.replace(/option_?/gi, '').replace(/[^a-dA-D]/g, '').slice(0, 1).toLowerCase() ?? '';
     const correct = normalize(optKey) === normalize(correctOpt);
     setIsCorrect(correct);
+    if (correct) competeAudio.playCorrect();
+    else competeAudio.playWrong();
 
     try {
       const { data: { user } } = await supabase.auth.getUser();

@@ -40,6 +40,7 @@ import {
 import { getOrGenerateBuddySolution, type QuestionTable } from '../../lib/buddySolutions'
 import { LockedSolutionCard, LockedSolutionRow } from '@/components/rookie/LockedSolutionCard'
 import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard'
+import { competeAudio } from '@/lib/competeAudio'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 const FREE_DAILY_ATTEMPTS_LIMIT = FREE_DAILY_SOLUTIONS_LIMIT
@@ -334,6 +335,8 @@ function SimilarQuestionCard({
   // here the solution is either already done or already in flight — we
   // just report the result and let the caller plug the solution in.
   const postAnswerMeta = (correct: boolean) => {
+    if (correct) competeAudio.playCorrect()
+    else competeAudio.playWrong()
     addToast(correct ? `✓ Correct! Keep going!` : '✗ Not quite — check the solution', correct ? 'coin' : 'error', 3000)
   }
 
@@ -1542,6 +1545,8 @@ export default function QuestionViewerClient() {
   // / handleIntegerSubmit below) — this only handles the side effects that
   // depend on knowing whether the user was right, not the solution text.
   const handlePostAnswerMeta = (correct: boolean, timeSpent: number, q: Question) => {
+    if (correct) competeAudio.playCorrect()
+    else competeAudio.playWrong()
     const coins = calcCoins(timeSpent, correct)
     addToast(correct ? `✓ Correct! +${coins} Coins earned` : '✗ Not quite — keep going!', correct ? 'coin' : 'error', 3500)
 

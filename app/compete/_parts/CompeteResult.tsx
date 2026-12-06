@@ -1,11 +1,11 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import confetti from 'canvas-confetti';
 import {
   Trophy, RotateCcw, Swords, ChevronDown, ChevronUp, Check, X,
-  TrendingUp, TrendingDown, Coins, Flame, Sparkles, BookOpen, Crown
+  Coins, Flame, BookOpen, Crown, Loader2, UserX, ArrowUpRight, Medal
 } from 'lucide-react';
 import { competeAudio } from '@/lib/competeAudio';
 import { renderContent } from '@/app/components/renderContent';
@@ -22,16 +22,22 @@ interface CompeteResultProps {
   questions: CompeteQuestion[];
   opponent: CompeteOpponent;
   stats: CompeteUserStats;
-  eloDelta: number;
-  newElo: number;
   coinsDelta: number;
   newCoins: number;
   userId?: string | null;
   userName?: string;
   userAvatar?: string | null;
-  onRematch: () => void;
+  onRematch: () => Promise<'accepted' | 'declined' | 'blocked'>;
+  onStartRematch: () => void;
   onCompeteAgain: () => void;
 }
+
+const DECLINE_MESSAGES = [
+  'declined the rematch',
+  'left the match room',
+  'is unavailable for another round',
+  'moved on to another match',
+];
 
 export function CompeteResult({
   userScore,
@@ -41,24 +47,39 @@ export function CompeteResult({
   questions,
   opponent,
   stats,
-  eloDelta,
-  newElo,
   coinsDelta,
   newCoins,
   userId,
   userName = 'You',
   userAvatar,
   onRematch,
+  onStartRematch,
   onCompeteAgain,
 }: CompeteResultProps) {
   const [showReview, setShowReview] = useState(false);
   const [expandedQIdx, setExpandedQIdx] = useState<number | null>(null);
   const [leaderboard, setLeaderboard] = useState<PlatformLeaderboardEntry[]>([]);
   const [userRank, setUserRank] = useState<number>(1);
+  const [totalUsers, setTotalUsers] = useState<number>(1);
   const [loadingLeaderboard, setLoadingLeaderboard] = useState(true);
+  const [showFullLeaderboard, setShowFullLeaderboard] = useState(false);
+
+  const [rematchState, setRematchState] = useState<'idle' | 'requesting' | 'accepted' | 'declined'>('idle');
+  const [declineReason, setDeclineReason] = useState<string>('');
+  const mountedRef = useRef(true);
+  const rematchStartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const userRowRef = useRef<HTMLDivElement | null>(null);
 
   const won = userScore > opponentScore;
   const tied = userScore === opponentScore;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (rematchStartTimerRef.current) clearTimeout(rematchStartTimerRef.current);
+    };
+  }, []);
 
   // Load real platform leaderboard
   useEffect(() => {
@@ -67,6 +88,7 @@ export function CompeteResult({
       if (isMounted) {
         setLeaderboard(res.leaderboard);
         setUserRank(res.userRank);
+        setTotalUsers(res.totalUsers);
         setLoadingLeaderboard(false);
       }
     });
@@ -88,11 +110,116 @@ export function CompeteResult({
     }
   }, [won]);
 
+  const handleRequestRematch = async () => {
+    if (rematchState !== 'idle') return;
+    setRematchState('requesting');
+    const result = await onRematch();
+    if (!mountedRef.current) return;
+
+    if (result === 'blocked') {
+      setRematchState('idle');
+      return;
+    }
+
+    if (result === 'declined') {
+      const msg = DECLINE_MESSAGES[Math.floor(Math.random() * DECLINE_MESSAGES.length)];
+      setDeclineReason(`${opponent.name} ${msg}`);
+      setRematchState('declined');
+      return;
+    }
+
+    setRematchState('accepted');
+    rematchStartTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) onStartRematch();
+    }, 750);
+  };
+
   const activeLearnerAvatars = [
     generateSvgAvatar('Ritik'),
     generateSvgAvatar('Krishna'),
     generateSvgAvatar('Anshuman'),
   ];
+
+  // Compute standing context & visible leaderboard rows around user's position
+  const standingInfo = useMemo(() => {
+    if (leaderboard.length === 0) return null;
+    const userIdx = leaderboard.findIndex((e) => e.isUser);
+    const rank = userIdx >= 0 ? userIdx + 1 : userRank;
+    const personAbove = userIdx > 0 ? leaderboard[userIdx - 1] : null;
+    const personBelow = userIdx >= 0 && userIdx < leaderboard.length - 1 ? leaderboard[userIdx + 1] : null;
+    const coinsToNext = personAbove ? Math.max(1, personAbove.rookieCoinsEarned - newCoins) : 0;
+    const aheadBy = personBelow ? Math.max(0, newCoins - personBelow.rookieCoinsEarned) : 0;
+    const topPercent = totalUsers > 1 ? Math.max(1, Math.round((rank / totalUsers) * 100)) : 1;
+    return { rank, personAbove, personBelow, coinsToNext, aheadBy, topPercent };
+  }, [leaderboard, userRank, newCoins, totalUsers]);
+
+  const visibleLeaderboard = useMemo(() => {
+    if (showFullLeaderboard || leaderboard.length <= 10 || userRank <= 7) {
+      const slice = showFullLeaderboard ? leaderboard : leaderboard.slice(0, 10);
+      return { top: slice, hasGap: false, skippedCount: 0, neighborhood: [] as PlatformLeaderboardEntry[] };
+    }
+    const top = leaderboard.slice(0, 3);
+    const neighStart = Math.max(3, userRank - 3); // 2 above user
+    const neighEnd = Math.min(leaderboard.length, userRank + 2); // user + 2 below
+    const neighborhood = leaderboard.slice(neighStart, neighEnd);
+    const skippedCount = Math.max(0, neighStart - 3);
+    return { top, hasGap: skippedCount > 0, skippedCount, neighborhood };
+  }, [leaderboard, userRank, showFullLeaderboard]);
+
+  const renderLeaderboardRow = (item: PlatformLeaderboardEntry) => {
+    const isTop3 = item.rank <= 3;
+    const rankColor =
+      item.rank === 1
+        ? 'text-amber-400 font-black'
+        : item.rank === 2
+        ? 'text-slate-200 font-bold'
+        : item.rank === 3
+        ? 'text-orange-400 font-bold'
+        : 'text-slate-400';
+
+    return (
+      <div
+        key={`${item.id}_${item.rank}`}
+        ref={item.isUser ? userRowRef : undefined}
+        className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 transition-all ${
+          item.isUser
+            ? 'bg-sky-500/20 border border-sky-400/50 text-white font-bold shadow-md ring-1 ring-sky-400/30'
+            : 'bg-white/[0.03] text-slate-300 border border-transparent'
+        }`}
+      >
+        <div className="flex items-center gap-3 min-w-0">
+          <span className={`w-8 text-xs font-mono tabular-nums flex items-center gap-1 shrink-0 ${rankColor}`}>
+            {isTop3 ? <Medal className="size-3.5 shrink-0" /> : null}
+            #{item.rank}
+          </span>
+          <div className="size-7 rounded-full bg-slate-800 border border-white/10 overflow-hidden shrink-0 flex items-center justify-center text-[10px] font-bold">
+            {item.avatar_url ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={item.avatar_url} alt={item.name} className="size-full object-cover" />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={generateSvgAvatar(item.name)} alt={item.name} className="size-full object-cover" />
+            )}
+          </div>
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="text-xs sm:text-sm truncate max-w-[140px] sm:max-w-[220px]">
+              {item.name}
+            </span>
+            {item.isUser && (
+              <span className="rounded-full bg-sky-400/20 border border-sky-400/40 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider text-sky-300 shrink-0">
+                You
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold tabular-nums text-amber-400 shrink-0">
+          <Coins className="size-3.5 text-amber-400" />
+          <span>{item.rookieCoinsEarned.toLocaleString('en-IN')}</span>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="relative flex flex-1 flex-col items-center w-full max-w-4xl px-4 py-4 select-none">
@@ -110,8 +237,8 @@ export function CompeteResult({
           {won
             ? `Outstanding speed and accuracy! You defeated ${opponent.name}.`
             : tied
-            ? `Both answered equally well. Rematch to settle the tie!`
-            : `${opponent.name} edged ahead this round. Challenge them to a rematch!`}
+            ? `Both answered equally well. Challenge again to break the tie!`
+            : `${opponent.name} edged ahead this round. Keep pushing!`}
         </p>
       </motion.div>
 
@@ -153,19 +280,11 @@ export function CompeteResult({
           </div>
 
           <span className="mt-3 text-base sm:text-lg font-bold text-white">{userName}</span>
-          
-          {/* Elo & Score */}
-          <div className="flex items-center gap-1.5 font-bold text-sm sm:text-base">
-            <span className="text-sky-400 font-mono tabular-nums">{newElo} Elo</span>
-            <span className={`text-xs font-semibold ${eloDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-              ({eloDelta >= 0 ? `+${eloDelta}` : eloDelta})
-            </span>
-          </div>
 
           {/* Rookie Coins Delta */}
-          <div className="flex items-center gap-1 mt-0.5 text-xs font-bold">
+          <div className="flex items-center gap-1 mt-1 text-xs sm:text-sm font-bold">
             <Coins className="size-3.5 text-amber-400" />
-            <span className="text-amber-300 font-mono tabular-nums">{newCoins}</span>
+            <span className="text-amber-300 font-mono tabular-nums">{newCoins.toLocaleString('en-IN')}</span>
             <span className={`text-[11px] font-semibold ${coinsDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
               ({coinsDelta >= 0 ? `+${coinsDelta}` : coinsDelta} Coins)
             </span>
@@ -211,14 +330,10 @@ export function CompeteResult({
           </div>
 
           <span className="mt-3 text-base sm:text-lg font-bold text-white">{opponent.name}</span>
-          
-          <div className="flex items-center gap-1.5 font-bold text-sm sm:text-base text-slate-300">
-            <span className="font-mono tabular-nums">{opponent.elo} Elo</span>
-          </div>
 
-          <div className="flex items-center gap-1 mt-0.5 text-xs font-bold text-amber-400">
+          <div className="flex items-center gap-1 mt-1 text-xs sm:text-sm font-bold text-amber-400">
             <Coins className="size-3.5 text-amber-400" />
-            <span className="font-mono tabular-nums">{opponent.coins} Coins</span>
+            <span className="font-mono tabular-nums">{opponent.coins.toLocaleString('en-IN')} Coins</span>
           </div>
 
           <span className="text-xs font-medium text-slate-400 mt-0.5">
@@ -227,33 +342,74 @@ export function CompeteResult({
         </div>
       </motion.div>
 
-      {/* ── ACTION BUTTONS: REMATCH & COMPETE AGAIN ── */}
+      {/* ── ACTION BUTTONS: REMATCH (WITH REAL ACCEPT/REFUSE) & MATCH WITH SOMEONE ELSE ── */}
       <motion.div
         initial={{ opacity: 0, y: 15 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ delay: 0.35, duration: 0.4 }}
         className="flex flex-col items-center gap-3 w-full max-w-sm mt-2"
       >
-        {/* Main CTA */}
-        <button
-          onClick={onRematch}
-          className="group relative flex w-full items-center justify-center gap-2 rounded-2xl bg-white px-6 py-3.5 text-base font-bold text-slate-950 shadow-xl transition hover:bg-slate-100 hover:scale-[1.02] active:scale-[0.98]"
-        >
-          <RotateCcw className="size-4 transition group-hover:-rotate-90" />
-          <span>Rematch</span>
-        </button>
-        <span className="text-[11px] text-slate-400 -mt-1">
-          Challenge {opponent.name} for an immediate rematch
-        </span>
+        {rematchState === 'declined' ? (
+          <>
+            <div className="w-full rounded-2xl bg-rose-500/10 border border-rose-400/30 px-4 py-3 text-center">
+              <div className="flex items-center justify-center gap-2 text-sm font-bold text-rose-300">
+                <UserX className="size-4 shrink-0" />
+                <span>{declineReason}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-300">
+                They aren&apos;t available right now. Ready to face a new opponent?
+              </p>
+            </div>
 
-        {/* Compete Again */}
-        <button
-          onClick={onCompeteAgain}
-          className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 px-6 py-3 text-sm font-semibold text-white transition active:scale-[0.98]"
-        >
-          <Swords className="size-4 text-sky-400" />
-          <span>Compete against next student</span>
-        </button>
+            <button
+              onClick={onCompeteAgain}
+              className="group relative flex w-full items-center justify-center gap-2 rounded-2xl bg-white px-6 py-3.5 text-base font-bold text-slate-950 shadow-xl transition hover:bg-slate-100 hover:scale-[1.02] active:scale-[0.98]"
+            >
+              <Swords className="size-4 text-sky-600" />
+              <span>Match with someone else</span>
+            </button>
+          </>
+        ) : rematchState === 'accepted' ? (
+          <div className="flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-500/20 border border-emerald-400/40 px-6 py-3.5 text-sm font-bold text-emerald-300">
+            <Check className="size-4" />
+            <span>{opponent.name} accepted! Starting rematch...</span>
+          </div>
+        ) : (
+          <>
+            {/* Main CTA: Rematch */}
+            <button
+              onClick={handleRequestRematch}
+              disabled={rematchState === 'requesting'}
+              className="group relative flex w-full items-center justify-center gap-2 rounded-2xl bg-white px-6 py-3.5 text-base font-bold text-slate-950 shadow-xl transition hover:bg-slate-100 hover:scale-[1.02] active:scale-[0.98] disabled:opacity-80 disabled:cursor-wait disabled:hover:scale-100"
+            >
+              {rematchState === 'requesting' ? (
+                <>
+                  <Loader2 className="size-4 animate-spin text-slate-700" />
+                  <span>Waiting for {opponent.name}...</span>
+                </>
+              ) : (
+                <>
+                  <RotateCcw className="size-4 transition group-hover:-rotate-90" />
+                  <span>Rematch</span>
+                </>
+              )}
+            </button>
+            <span className="text-[11px] text-slate-400 -mt-1">
+              {rematchState === 'requesting'
+                ? `Sending rematch challenge to ${opponent.name}`
+                : `Challenge ${opponent.name} for a rematch`}
+            </span>
+
+            {/* Match with someone else */}
+            <button
+              onClick={onCompeteAgain}
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/10 px-6 py-3 text-sm font-semibold text-white transition active:scale-[0.98]"
+            >
+              <Swords className="size-4 text-sky-400" />
+              <span>Match with someone else</span>
+            </button>
+          </>
+        )}
 
         {/* Live Active Learners Badge */}
         <div className="flex items-center gap-2 text-xs text-sky-300/90 font-medium mt-1">
@@ -272,178 +428,8 @@ export function CompeteResult({
         </div>
       </motion.div>
 
-      {/* ── TWO CARDS: ELO RATING & REAL PLATFORM LEADERBOARD ── */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.5, duration: 0.4 }}
-        className="mt-8 grid grid-cols-1 md:grid-cols-2 gap-4 w-full"
-      >
-        {/* Card 1: ELO RATING & COINS SUMMARY */}
-        <div className="flex flex-col rounded-3xl bg-[#091024]/80 border border-white/10 p-5 sm:p-6 backdrop-blur-md shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              BATTLE RATING
-            </span>
-            <span className={`flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-bold ${
-              eloDelta >= 0
-                ? 'bg-emerald-500/20 border border-emerald-500/30 text-emerald-400'
-                : 'bg-rose-500/20 border border-rose-500/30 text-rose-400'
-            }`}>
-              {eloDelta >= 0 ? <TrendingUp className="size-3" /> : <TrendingDown className="size-3" />}
-              {eloDelta >= 0 ? `+${eloDelta}` : eloDelta} Elo
-            </span>
-          </div>
-
-          <div className="mt-2 flex items-baseline gap-3">
-            <div className="text-4xl sm:text-5xl font-black text-sky-400 tabular-nums">
-              {newElo}
-            </div>
-            <div className="flex items-center gap-1.5 text-sm font-bold text-amber-400">
-              <Coins className="size-4" />
-              <span>{newCoins} Rookie Coins</span>
-              <span className={`text-xs ${coinsDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                ({coinsDelta >= 0 ? `+${coinsDelta}` : coinsDelta})
-              </span>
-            </div>
-          </div>
-
-          {/* Sparkline / Rating history display */}
-          <div className="mt-4 flex-1 flex flex-col justify-center items-center rounded-2xl bg-white/[0.03] border border-white/5 p-4 sm:p-6 text-center">
-            {stats.history.length >= 2 ? (
-              <div className="w-full">
-                <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
-                  <span>Match History</span>
-                  <span className="flex items-center gap-1 text-amber-400 font-bold">
-                    <Flame className="size-3.5 fill-amber-500 text-amber-500" />
-                    {stats.streak} Win Streak
-                  </span>
-                </div>
-                {/* Visual SVG Sparkline */}
-                <svg className="w-full h-16 overflow-visible" viewBox="0 0 200 40">
-                  <defs>
-                    <linearGradient id="compRatingGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.4" />
-                      <stop offset="100%" stopColor="#38bdf8" stopOpacity="0" />
-                    </linearGradient>
-                  </defs>
-                  {(() => {
-                    const recent = stats.history.slice(-6);
-                    const minElo = Math.min(...recent.map((h) => h.newElo)) - 25;
-                    const maxElo = Math.max(...recent.map((h) => h.newElo)) + 25;
-                    const range = Math.max(1, maxElo - minElo);
-
-                    const points = recent
-                      .map((h, i) => {
-                        const x = (i / Math.max(1, recent.length - 1)) * 190 + 5;
-                        const y = 35 - ((h.newElo - minElo) / range) * 30;
-                        return `${x},${y}`;
-                      })
-                      .join(' ');
-
-                    return (
-                      <>
-                        <polyline
-                          fill="none"
-                          stroke="#38bdf8"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          points={points}
-                        />
-                        {recent.map((h, i) => {
-                          const x = (i / Math.max(1, recent.length - 1)) * 190 + 5;
-                          const y = 35 - ((h.newElo - minElo) / range) * 30;
-                          return (
-                            <circle
-                              key={i}
-                              cx={x}
-                              cy={y}
-                              r={i === recent.length - 1 ? 4 : 2.5}
-                              className={i === recent.length - 1 ? 'fill-sky-400' : 'fill-slate-400'}
-                            />
-                          );
-                        })}
-                      </>
-                    );
-                  })()}
-                </svg>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-1.5 py-2">
-                <Sparkles className="size-6 text-sky-400/80 mb-1" />
-                <span className="text-xs sm:text-sm font-semibold text-slate-300">
-                  Play more Compete matches to unlock trend graph
-                </span>
-                <span className="text-[11px] text-slate-500">
-                  Elo rating & Rookie Coins update after every 1v1 battle
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* Card 2: REAL PLATFORM LEADERBOARD */}
-        <div className="flex flex-col rounded-3xl bg-[#091024]/80 border border-white/10 p-5 sm:p-6 backdrop-blur-md shadow-xl">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
-              PLATFORM LEADERBOARD
-            </span>
-            <div className="flex items-center gap-1.5 text-xs font-bold text-amber-400">
-              <Trophy className="size-4" /> Your Rank #{userRank}
-            </div>
-          </div>
-
-          <div className="mt-2 text-sm text-slate-400">
-            Ranked by real-time <span className="font-semibold text-amber-400">Rookie Coins</span>
-          </div>
-
-          {/* Leaderboard slice */}
-          <div className="mt-3 flex flex-col gap-1.5 max-h-56 overflow-y-auto pr-1">
-            {loadingLeaderboard ? (
-              <div className="py-8 text-center text-xs text-slate-500">Loading platform rankings...</div>
-            ) : (
-              leaderboard.slice(0, 6).map((item) => {
-                return (
-                  <div
-                    key={`${item.id}_${item.rank}`}
-                    className={`flex items-center justify-between rounded-xl px-3.5 py-2 transition-all ${
-                      item.isUser
-                        ? 'bg-blue-600/30 border border-blue-400/40 text-white font-bold shadow-md ring-1 ring-blue-500/30'
-                        : 'bg-white/[0.03] text-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3">
-                      <span className="w-6 text-xs font-mono text-slate-400 tabular-nums">
-                        #{item.rank}
-                      </span>
-                      <div className="size-6 rounded-full bg-slate-800 border border-white/10 overflow-hidden flex items-center justify-center text-[10px] font-bold">
-                        {item.avatar_url ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={item.avatar_url} alt={item.name} className="size-full object-cover" />
-                        ) : (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img src={generateSvgAvatar(item.name)} alt={item.name} className="size-full object-cover" />
-                        )}
-                      </div>
-                      <span className="text-xs sm:text-sm truncate max-w-[120px] sm:max-w-[150px]">
-                        {item.name}
-                      </span>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 text-xs sm:text-sm font-semibold tabular-nums text-amber-400">
-                      <Coins className="size-3.5 text-amber-400" />
-                      <span>{item.rookieCoinsEarned}</span>
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
-      </motion.div>
-
       {/* ── QUESTION REVIEW ACCORDION ── */}
-      <div className="mt-6 w-full">
+      <div className="mt-7 w-full">
         <button
           onClick={() => setShowReview(!showReview)}
           className="flex w-full items-center justify-between rounded-2xl bg-white/[0.04] border border-white/10 px-5 py-3 text-xs sm:text-sm font-semibold text-slate-300 hover:bg-white/[0.08] transition"
@@ -507,7 +493,7 @@ export function CompeteResult({
                     {isExpanded && (
                       <div className="mt-3 pt-3 border-t border-white/5 space-y-2 text-slate-300">
                         <div className="font-medium text-white">
-                          {renderContent(q.question_text || (q as any).question || '', false)}
+                          {renderContent(q.question_text || (q as { question?: string }).question || '', false)}
                         </div>
                         <div className="text-xs text-emerald-400 font-semibold mt-2">
                           Correct Option: {q.correct_option.toUpperCase()}
@@ -527,6 +513,132 @@ export function CompeteResult({
           )}
         </AnimatePresence>
       </div>
+
+      {/* ── BOTTOM SECTION: PLATFORM LEADERBOARD & USER POSITION ── */}
+      <motion.div
+        initial={{ opacity: 0, y: 20 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ delay: 0.45, duration: 0.4 }}
+        className="mt-6 w-full rounded-3xl bg-[#091024]/85 border border-white/10 p-5 sm:p-6 backdrop-blur-md shadow-xl"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+              PLATFORM LEADERBOARD
+            </span>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Ranked by real-time <span className="font-semibold text-amber-400">Rookie Coins</span>
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2">
+            {stats.streak > 0 && (
+              <span className="flex items-center gap-1 rounded-full bg-amber-500/15 border border-amber-400/30 px-2.5 py-1 text-xs font-bold text-amber-300">
+                <Flame className="size-3.5 fill-amber-400 text-amber-400" />
+                {stats.streak} Streak
+              </span>
+            )}
+            <div className="flex items-center gap-1.5 rounded-full bg-sky-500/15 border border-sky-400/30 px-3 py-1 text-xs font-bold text-sky-300">
+              <Trophy className="size-3.5 text-amber-400" />
+              <span>Your Position #{userRank}</span>
+              {totalUsers > 1 && <span className="text-slate-400 font-normal">of {totalUsers}</span>}
+            </div>
+          </div>
+        </div>
+
+        {/* Where You Stand summary strip */}
+        {!loadingLeaderboard && standingInfo && (
+          <div className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-2.5 rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
+            <div className="flex flex-col">
+              <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Your Rank</span>
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <span className="text-xl font-black text-white tabular-nums">#{standingInfo.rank}</span>
+                {totalUsers > 1 && (
+                  <span className="text-xs font-semibold text-sky-400">Top {standingInfo.topPercent}%</span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col">
+              <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Total Coins</span>
+              <div className="flex items-baseline gap-1.5 mt-0.5">
+                <Coins className="size-4 text-amber-400 self-center" />
+                <span className="text-xl font-black text-amber-300 tabular-nums">
+                  {newCoins.toLocaleString('en-IN')}
+                </span>
+                <span className={`text-xs font-bold ${coinsDelta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  ({coinsDelta >= 0 ? `+${coinsDelta}` : coinsDelta})
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-center">
+              <span className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">Where You Stand</span>
+              <span className="text-xs font-medium text-slate-200 mt-0.5">
+                {standingInfo.rank === 1 ? (
+                  standingInfo.personBelow ? (
+                    <>Leading #2 ({standingInfo.personBelow.name}) by <span className="text-emerald-400 font-bold">{standingInfo.aheadBy}</span> coins</>
+                  ) : (
+                    <span className="text-emerald-400 font-bold">Leading the leaderboard!</span>
+                  )
+                ) : standingInfo.personAbove ? (
+                  <>
+                    <span className="text-amber-300 font-bold">{standingInfo.coinsToNext} coins</span> behind #{standingInfo.personAbove.rank} ({standingInfo.personAbove.name})
+                  </>
+                ) : (
+                  'Keep winning battles to climb higher!'
+                )}
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Leaderboard List */}
+        <div className="mt-4 flex flex-col gap-1.5 max-h-80 overflow-y-auto pr-1">
+          {loadingLeaderboard ? (
+            <div className="py-8 flex items-center justify-center gap-2 text-xs text-slate-400">
+              <Loader2 className="size-4 animate-spin text-sky-400" />
+              <span>Loading leaderboard and your standing...</span>
+            </div>
+          ) : (
+            <>
+              {visibleLeaderboard.top.map(renderLeaderboardRow)}
+
+              {visibleLeaderboard.hasGap && (
+                <div className="flex items-center justify-center gap-2 py-1.5 text-[11px] font-medium text-slate-500">
+                  <span className="h-px flex-1 bg-white/10" />
+                  <span>••• {visibleLeaderboard.skippedCount} learners between •••</span>
+                  <span className="h-px flex-1 bg-white/10" />
+                </div>
+              )}
+
+              {visibleLeaderboard.neighborhood.map(renderLeaderboardRow)}
+            </>
+          )}
+        </div>
+
+        {/* Expand / Jump controls */}
+        {!loadingLeaderboard && leaderboard.length > 10 && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/10">
+            <button
+              onClick={() => setShowFullLeaderboard((v) => !v)}
+              className="text-xs font-semibold text-sky-400 hover:text-sky-300 transition flex items-center gap-1"
+            >
+              {showFullLeaderboard ? 'Show compact view around my rank' : `View full leaderboard (${leaderboard.length})`}
+              <ArrowUpRight className="size-3.5" />
+            </button>
+
+            {showFullLeaderboard && (
+              <button
+                onClick={() => userRowRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+                className="text-xs font-semibold text-slate-300 hover:text-white transition"
+              >
+                Jump to my position (#{userRank})
+              </button>
+            )}
+          </div>
+        )}
+      </motion.div>
     </div>
   );
 }
