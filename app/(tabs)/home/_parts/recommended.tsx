@@ -12,6 +12,11 @@ import 'katex/dist/katex.min.css';
 import { renderContent } from '../../../components/renderContent';
 import { fetchRecommended as fetchRecommendedQ, updateAbilityVector } from '../../../../lib/recommendation';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
+import { hasRookiePass } from '@/lib/rookiePass';
+import { checkAndConsumeDailySolutionQuota, isHardLimitReached, useHardLimitStatus } from '@/lib/dailyLimit';
+import { track } from '@/lib/analytics';
+import RookiePassModal from '@/components/rookie/RookiePassModal';
+import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard';
 
 function renderLatex(text: string | null | undefined, isDark = true) {
   return renderContent(text, isDark);
@@ -32,7 +37,29 @@ export function RecommendedQuestionCard() {
   // random users who have attempted this question
   const [attemptUsers, setAttemptUsers]           = useState<{ id: string; name: string; avatar_url: string | null }[]>([]);
   const [attemptCount, setAttemptCount]           = useState<number>(0);
+  const [hasPass, setHasPass]                     = useState<boolean | null>(null);
+  const [showPassModal, setShowPassModal]         = useState(false);
   const router = useRouter();
+  const { hardLimitEnabled, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass);
+
+  useEffect(() => {
+    let mounted = true;
+    const syncPass = async (force = false) => {
+      try {
+        const pass = await hasRookiePass(undefined, force);
+        if (mounted) setHasPass(pass);
+      } catch {
+        if (mounted) setHasPass(false);
+      }
+    };
+    void syncPass();
+    const onUpdate = () => void syncPass(true);
+    window.addEventListener('rookiePassUpdated', onUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener('rookiePassUpdated', onUpdate);
+    };
+  }, []);
 
   // ── Load question + random attempters ───────────────────────────────────
   useEffect(() => {
@@ -80,6 +107,14 @@ export function RecommendedQuestionCard() {
   // ── Handle answer ────────────────────────────────────────────────────────
   const handleOptionClick = async (optKey: string) => {
     if (selectedOption !== null || !question) return;
+    if (isHardLimitReached(hasPass, question.question_id)) {
+      void track('hard_limit_blocked', { feature: 'recommendation', question_id: question.question_id, metadata: { action: 'home_card_solve' } });
+      setShowPassModal(true);
+      return;
+    }
+    if (hardLimitEnabled && hasPass !== true) {
+      checkAndConsumeDailySolutionQuota(question.question_id, false);
+    }
     setSelectedOption(optKey);
 
     // correct_option is always present in the DB
@@ -123,6 +158,11 @@ export function RecommendedQuestionCard() {
 
   const goToPractice = () => {
     if (!question) return;
+    if (isHardLimitReached(hasPass, question.question_id)) {
+      void track('hard_limit_blocked', { feature: 'recommendation', question_id: question.question_id, metadata: { action: 'home_card_go_practice' } });
+      setShowPassModal(true);
+      return;
+    }
     router.push(`/practice?qid=${question.question_id}`);
   };
 
@@ -166,8 +206,36 @@ export function RecommendedQuestionCard() {
   const corrLetter = (question.correct_option ?? '')
     .replace(/option_?/gi, '').replace(/[^a-dA-D]/g, '').slice(0, 1).toLowerCase();
   const answered = selectedOption !== null;
+  const hardBlockedCard = Boolean(question && isHardLimitReached(hasPass, question.question_id));
+
+  if (hardBlockedCard) {
+    return (
+      <>
+        <HardLimitGateCard
+          compact
+          featureName="Recommended Questions"
+          onUnlock={() => {
+            void track('hard_limit_blocked', { feature: 'recommendation', question_id: question.question_id, metadata: { action: 'home_card_unlock' } });
+            setShowPassModal(true);
+          }}
+        />
+        <RookiePassModal
+          isOpen={showPassModal}
+          onClose={() => setShowPassModal(false)}
+          feature="recommendation"
+          triggerSource="hard_limit"
+          hardLimitBlocked={isHardBlocked}
+          onSuccess={() => {
+            setHasPass(true);
+            void refreshHardLimit();
+          }}
+        />
+      </>
+    );
+  }
 
   return (
+    <>
     <Card className="md:p-8">
       {/* Tags + bookmark */}
       <div className="flex items-start justify-between gap-2">
@@ -251,5 +319,17 @@ export function RecommendedQuestionCard() {
         </Button>
       </div>
     </Card>
+    <RookiePassModal
+      isOpen={showPassModal}
+      onClose={() => setShowPassModal(false)}
+      feature="recommendation"
+      triggerSource={isHardBlocked ? 'hard_limit' : 'daily_limit'}
+      hardLimitBlocked={isHardBlocked}
+      onSuccess={() => {
+        setHasPass(true);
+        void refreshHardLimit();
+      }}
+    />
+    </>
   );
 }

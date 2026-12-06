@@ -13,17 +13,18 @@ const supabaseAdmin = createClient(
   { auth: { autoRefreshToken: false, persistSession: false } },
 )
 
-async function getUserId(req: NextRequest): Promise<string | null> {
+async function getUserFromReq(req: NextRequest) {
   const token = (req.headers.get('authorization') ?? '').replace('Bearer ', '').trim()
   if (!token) return null
   const { data: { user } } = await supabaseAdmin.auth.getUser(token)
-  return user?.id ?? null
+  return user ?? null
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const userId = await getUserId(req)
-    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const authUser = await getUserFromReq(req)
+    if (!authUser) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+    const userId = authUser.id
 
     const body = await req.json() as { examShift: string; dbTable: string; title: string; durationSeconds: number }
     const { examShift, dbTable, title, durationSeconds } = body
@@ -37,22 +38,45 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid table' }, { status: 400 })
     }
 
-    // Verify entitlement for paid shifts
+    // Verify entitlement for paid shifts & hard-limit check for free shift
     const FREE_SHIFT = 'JEE Main 2024 (Online) 9th April Evening Shift'
-    if (examShift !== FREE_SHIFT) {
-      const { data: ent } = await supabaseAdmin
-        .from('entitlements')
-        .select('access_until')
-        .eq('user_id', userId)
-        .gt('access_until', new Date().toISOString())
-        .limit(1)
-        .maybeSingle()
+    const { data: ent } = await supabaseAdmin
+      .from('entitlements')
+      .select('access_until')
+      .eq('user_id', userId)
+      .gt('access_until', new Date().toISOString())
+      .limit(1)
+      .maybeSingle()
 
-      if (!ent) {
-        return NextResponse.json(
-          { error: 'Rookie Pass required to take this mock test' },
-          { status: 403 }
-        )
+    if (examShift !== FREE_SHIFT && !ent) {
+      return NextResponse.json(
+        { error: 'Rookie Pass required to take this mock test' },
+        { status: 403 }
+      )
+    }
+
+    if (!ent) {
+      const hardLimitMeta = (authUser.app_metadata as Record<string, unknown> | undefined)?.hard_limit as
+        | { enabled?: boolean; daily_limit?: number }
+        | undefined
+      if (hardLimitMeta?.enabled) {
+        const cap = Number(hardLimitMeta.daily_limit) || 3
+        const todayStart = new Date()
+        todayStart.setHours(0, 0, 0, 0)
+        const sinceISO = todayStart.toISOString()
+        const [aRes, uRes] = await Promise.all([
+          supabaseAdmin.from('attempts').select('question_id').eq('student_id', userId).gte('created_at', sinceISO),
+          supabaseAdmin.from('user_activity').select('question_id').eq('user_id', userId).gte('answered_at', sinceISO),
+        ])
+        const distinctQids = new Set<string>()
+        for (const r of aRes.data ?? []) if (r.question_id) distinctQids.add(String(r.question_id))
+        for (const r of uRes.data ?? []) if (r.question_id) distinctQids.add(String(r.question_id))
+        if (distinctQids.size >= cap) {
+          return NextResponse.json(
+            { error: 'HARD_LIMIT_REACHED' },
+            { status: 403 }
+          )
+        }
       }
     }
 

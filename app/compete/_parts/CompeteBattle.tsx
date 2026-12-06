@@ -7,6 +7,8 @@ import { competeAudio } from '@/lib/competeAudio';
 import { track } from '@/lib/analytics';
 import { renderContent } from '@/app/components/renderContent';
 import { recordSolvedQuestion } from '@/components/rookie/GlobalPhoneGate';
+import { checkAndConsumeDailySolutionQuota, isHardLimitReached } from '@/lib/dailyLimit';
+import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard';
 import type { CompeteQuestion, CompeteOpponent, MatchRetentionPlan } from '@/lib/competeEngine';
 import { CURATED_COMPETE_QUESTIONS } from '@/lib/competeEngine';
 
@@ -17,6 +19,8 @@ interface CompeteBattleProps {
   userName?: string;
   userAvatar?: string | null;
   userCoins?: number;
+  hardLimitEnabled?: boolean;
+  onHardLimitBlocked?: () => void;
   onBattleFinished: (
     userScore: number,
     opponentScore: number,
@@ -33,6 +37,8 @@ export function CompeteBattle({
   userName = 'You',
   userAvatar,
   userCoins = 0,
+  hardLimitEnabled = false,
+  onHardLimitBlocked,
   onBattleFinished,
 }: CompeteBattleProps) {
   const safeQuestions = questions && questions.length > 0 ? questions : CURATED_COMPETE_QUESTIONS;
@@ -52,6 +58,7 @@ export function CompeteBattle({
   const [opponentLocked, setOpponentLocked] = useState(false);
   const [opponentTimeSec, setOpponentTimeSec] = useState<number | null>(null);
   const [isRevealing, setIsRevealing] = useState(false);
+  const [battleHardBlocked, setBattleHardBlocked] = useState(false);
 
   // Timer
   const [timer, setTimer] = useState(45);
@@ -135,6 +142,18 @@ export function CompeteBattle({
       // 2.2 second reveal, then advance to next question or finish
       setTimeout(() => {
         if (currentIdx + 1 < safeQuestions.length) {
+          const nextQ = safeQuestions[currentIdx + 1];
+          const nextQid = nextQ?.question_id || nextQ?.id;
+          if (hardLimitEnabled && isHardLimitReached(false, nextQid)) {
+            clearInterval(timerIntervalRef.current);
+            clearTimeout(botTimeoutRef.current);
+            setIsRevealing(false);
+            setBattleHardBlocked(true);
+            track('hard_limit_blocked', { feature: 'compete', question_id: nextQid, metadata: { action: 'mid_battle_next' } });
+            onHardLimitBlocked?.();
+            return;
+          }
+
           // Reset all question states simultaneously
           userLockedRef.current = false;
           opponentLockedRef.current = false;
@@ -170,11 +189,12 @@ export function CompeteBattle({
         }
       }, 2200);
     },
-    [currentIdx, currentQ, safeQuestions.length, userScore, opponentScore, userAnswers, opponentAnswers, userTimes, willBotGetCorrect, onBattleFinished]
+    [currentIdx, currentQ, safeQuestions, userScore, opponentScore, userAnswers, opponentAnswers, userTimes, willBotGetCorrect, onBattleFinished, hardLimitEnabled, onHardLimitBlocked]
   );
 
   // Initialize timers when question changes
   useEffect(() => {
+    if (battleHardBlocked) return;
     questionStartRef.current = Date.now();
     userLockedRef.current = false;
     opponentLockedRef.current = false;
@@ -221,11 +241,32 @@ export function CompeteBattle({
       clearInterval(timerIntervalRef.current);
       clearTimeout(botTimeoutRef.current);
     };
-  }, [currentIdx, matchPlan]);
+  }, [currentIdx, matchPlan, battleHardBlocked]);
+
+  // Unlock automatically if user purchases Rookie Pass mid-battle
+  useEffect(() => {
+    if (!hardLimitEnabled && battleHardBlocked) {
+      setBattleHardBlocked(false);
+      setCurrentIdx((i) => i + 1);
+    }
+  }, [hardLimitEnabled, battleHardBlocked]);
 
   // User selects an option
   const handleSelectOption = (optKey: string) => {
-    if (userLockedRef.current || isRevealing) return;
+    if (userLockedRef.current || isRevealing || battleHardBlocked) return;
+
+    const qid = currentQ?.question_id || currentQ?.id || '';
+    if (hardLimitEnabled) {
+      if (isHardLimitReached(false, qid)) {
+        clearInterval(timerIntervalRef.current);
+        clearTimeout(botTimeoutRef.current);
+        setBattleHardBlocked(true);
+        track('hard_limit_blocked', { feature: 'compete', question_id: qid, metadata: { action: 'mid_battle_answer' } });
+        onHardLimitBlocked?.();
+        return;
+      }
+      checkAndConsumeDailySolutionQuota(qid, false);
+    }
 
     userLockedRef.current = true;
     selectedOptRef.current = optKey;
@@ -429,6 +470,15 @@ export function CompeteBattle({
       </div>
 
       {/* ── QUESTION CARD WITH SMOOTH SLIDE-DOWN ANIMATION ── */}
+      {battleHardBlocked ? (
+        <div className="my-auto w-full z-20">
+          <HardLimitGateCard
+            compact
+            featureName="Compete 1v1 Battles"
+            onUnlock={() => onHardLimitBlocked?.()}
+          />
+        </div>
+      ) : (
       <motion.div
         animate={{
           y: isRevealing ? 600 : 0,
@@ -526,6 +576,7 @@ export function CompeteBattle({
           })}
         </div>
       </motion.div>
+      )}
 
       {/* ── BIG 3D REVEAL OVERLAY ── */}
       <AnimatePresence>

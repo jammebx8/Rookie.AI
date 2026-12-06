@@ -23,6 +23,8 @@ import {
   FREE_DAILY_SOLUTIONS_LIMIT,
   syncDailyLimitFromDB,
   checkAndConsumeDailySolutionQuota,
+  isHardLimitReached,
+  useHardLimitStatus,
   hasPassModalShownToday,
   markPassModalShownToday,
 } from '@/lib/dailyLimit';
@@ -228,6 +230,11 @@ function QuestionCard({
   // ── Handle option selection ───────────────────────────────────────────────
   const handleOptionClick = async (option: string) => {
     if (state.selectedOption !== null) return;
+    if (isHardLimitReached(hasPass, q.question_id)) {
+      track('hard_limit_blocked', { feature: 'bookmark', question_id: q.question_id, metadata: { action: 'solve_attempt' } });
+      onOpenPassModal();
+      return;
+    }
 
     patch({ selectedOption: option });
 
@@ -308,6 +315,11 @@ function QuestionCard({
   const handleIntegerSubmit = async () => {
     if (state.isCorrect !== null) return;
     if (!state.integerAnswer.trim()) return;
+    if (isHardLimitReached(hasPass, q.question_id)) {
+      track('hard_limit_blocked', { feature: 'bookmark', question_id: q.question_id, metadata: { action: 'integer_attempt' } });
+      onOpenPassModal();
+      return;
+    }
 
     patch({ selectedOption: 'INTEGER' });
 
@@ -684,9 +696,14 @@ export default function BookmarkPage() {
   };
 
   const { buy: openCheckout, loading: checkoutLoading } = useBuyPass(handlePassSuccess);
+  const { hardLimitEnabled, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass);
 
   const openPassModalOnce = () => {
     if (isPhoneGateOpen()) return;
+    if (hardLimitEnabled) {
+      setShowPassModal(true);
+      return;
+    }
     if (!hasPassModalShownToday(userId)) {
       markPassModalShownToday(userId);
       setShowPassModal(true);
@@ -820,9 +837,15 @@ export default function BookmarkPage() {
       <RookiePassModal
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
-        title={`Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
-        description={`You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations across bookmarks, practice, and PYQs.`}
-        onSuccess={handlePassSuccess}
+        feature="bookmark"
+        triggerSource={isHardBlocked ? 'hard_limit' : 'daily_limit'}
+        hardLimitBlocked={isHardBlocked}
+        title={isHardBlocked ? undefined : `Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
+        description={isHardBlocked ? undefined : `You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations across bookmarks, practice, and PYQs.`}
+        onSuccess={() => {
+          void refreshHardLimit();
+          void handlePassSuccess();
+        }}
       />
     </Page>
   );

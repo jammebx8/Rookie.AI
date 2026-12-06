@@ -15,6 +15,8 @@ import { supabase } from '../../../public/src/utils/supabase'
 import type { TestAttemptRow } from '../../../features/tests/types'
 import { WizardModal } from '../../../features/tests/WizardModal'
 import { bustPassCache, checkUserPaidDirectFromDB, hasRookiePass } from '../../../lib/rookiePass'
+import { isHardLimitReached, syncDailyLimitFromDB, useHardLimitStatus } from '../../../lib/dailyLimit'
+import { track } from '../../../lib/analytics'
 import { notify } from '@/components/rookie/toast'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 
@@ -160,6 +162,7 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
   const [hasPass,     setHasPass]     = useState<boolean | null>(null)
   const [showPassModal, setShowPassModal] = useState(false)
   const pricing = useUserPricing()
+  const { isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
 
   // Check Rookie Pass on mount + listen for updates
   useEffect(() => {
@@ -188,16 +191,25 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
     const isFree = shift.exam_shift === FREE_SHIFT
     let unlocked = isFree || hasPass === true
 
+    let directPassVal = hasPass
     // Direct real-time DB verification before start or pay
-    if (!isFree) {
-      try {
-        const { checkUserPaidDirectFromDB } = await import('../../../lib/rookiePass')
-        const directPass = await checkUserPaidDirectFromDB()
-        setHasPass(directPass)
-        unlocked = directPass
-      } catch {
-        unlocked = false
-      }
+    try {
+      const { checkUserPaidDirectFromDB } = await import('../../../lib/rookiePass')
+      const [directPass] = await Promise.all([
+        checkUserPaidDirectFromDB(),
+        refreshHardLimit(),
+      ])
+      directPassVal = directPass
+      setHasPass(directPass)
+      unlocked = isFree || directPass
+    } catch {
+      if (!isFree) unlocked = false
+    }
+
+    if (isHardLimitReached(directPassVal)) {
+      void track('hard_limit_blocked', { feature: 'mock_test', metadata: { action: 'start_pyq_mock', exam_shift: shift.exam_shift } })
+      setShowPassModal(true)
+      return
     }
 
     if (!unlocked) {
@@ -309,12 +321,16 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
       <RookiePassModal
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
+        feature="mock_test"
+        triggerSource={isHardBlocked ? 'hard_limit' : 'mock_test_gate'}
+        hardLimitBlocked={isHardBlocked}
         onSuccess={() => {
           setHasPass(true)
           bustPassCache()
+          void refreshHardLimit()
         }}
-        title="Unlock all PYQ Mock Papers"
-        description="Access all full-length JEE Main & Advanced official shifts with authentic test simulation, real marking, and AI solutions."
+        title={isHardBlocked ? undefined : 'Unlock all PYQ Mock Papers'}
+        description={isHardBlocked ? undefined : 'Access all full-length JEE Main & Advanced official shifts with authentic test simulation, real marking, and AI solutions.'}
       />
     </Card>
   )
@@ -392,6 +408,7 @@ export default function TestsPage() {
   const [hasPass,    setHasPass]    = useState<boolean | null>(null)
   const [checkingPass, setCheckingPass] = useState(false)
   const [showCustomPassModal, setShowCustomPassModal] = useState(false)
+  const { isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
 
   useEffect(() => {
     let mounted = true
@@ -442,7 +459,11 @@ export default function TestsPage() {
 
   useEffect(() => {
     supabase.auth.getUser().then(({ data: { user } }) => {
-      if (user) { setUserId(user.id); loadAttempts(user.id) }
+      if (user) {
+        setUserId(user.id)
+        loadAttempts(user.id)
+        void syncDailyLimitFromDB(user.id)
+      }
       else setLoading(false)
     })
   }, [loadAttempts])
@@ -450,7 +471,14 @@ export default function TestsPage() {
   const handleTestCreated = useCallback(() => { if (userId) loadAttempts(userId) }, [userId, loadAttempts])
 
   const handleView = (attempt: TestAttemptRow) => {
-    if (attempt.status === 'in_progress') router.push(`/tests/${attempt.id}`)
+    if (attempt.status === 'in_progress') {
+      if (isHardLimitReached(hasPass)) {
+        void track('hard_limit_blocked', { feature: 'mock_test', test_id: attempt.id, metadata: { action: 'resume_test' } })
+        setShowCustomPassModal(true)
+        return
+      }
+      router.push(`/tests/${attempt.id}`)
+    }
     else router.push(`/tests/${attempt.id}/result`)
   }
 
@@ -520,14 +548,18 @@ export default function TestsPage() {
       <RookiePassModal
         isOpen={showCustomPassModal}
         onClose={() => setShowCustomPassModal(false)}
+        feature="custom_test"
+        triggerSource={isHardBlocked ? 'hard_limit' : 'custom_test_gate'}
+        hardLimitBlocked={isHardBlocked}
         onSuccess={() => {
           setHasPass(true)
           bustPassCache()
+          void refreshHardLimit()
           setShowCustomPassModal(false)
-          setWizardOpen(true)
+          if (!isHardBlocked) setWizardOpen(true)
         }}
-        title="Unlock Custom Tests with Rookie Pass"
-        description="Custom tests are a Rookie Pass feature. Build unlimited custom papers across any JEE Main years, subjects, chapters, and duration."
+        title={isHardBlocked ? undefined : 'Unlock Custom Tests with Rookie Pass'}
+        description={isHardBlocked ? undefined : 'Custom tests are a Rookie Pass feature. Build unlimited custom papers across any JEE Main years, subjects, chapters, and duration.'}
       />
     </Page>
   )

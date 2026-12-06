@@ -32,11 +32,14 @@ import {
   syncDailyLimitFromDB,
   checkAndConsumeDailySolutionQuota,
   isDailySolutionRestricted,
+  isHardLimitReached,
+  useHardLimitStatus,
   hasPassModalShownToday,
   markPassModalShownToday,
 } from '../../lib/dailyLimit'
 import { getOrGenerateBuddySolution, type QuestionTable } from '../../lib/buddySolutions'
 import { LockedSolutionCard, LockedSolutionRow } from '@/components/rookie/LockedSolutionCard'
+import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 const FREE_DAILY_ATTEMPTS_LIMIT = FREE_DAILY_SOLUTIONS_LIMIT
@@ -336,6 +339,11 @@ function SimilarQuestionCard({
 
   const handleOption = async (opt: string) => {
     if (selectedOption !== null || pendingOption !== null) return
+    if (isHardLimitReached(hasPass, q.question_id)) {
+      track('hard_limit_blocked', { feature: 'similar', question_id: q.question_id, metadata: { action: 'solve_attempt' } })
+      onOpenPassModal?.()
+      return
+    }
     questionStartTime.current = Date.now()
     setPendingOption(opt)
 
@@ -419,6 +427,11 @@ function SimilarQuestionCard({
 
   const handleIntegerSubmit = async () => {
     if (isCorrect !== null || !integerAnswer.trim()) return
+    if (isHardLimitReached(hasPass, q.question_id)) {
+      track('hard_limit_blocked', { feature: 'similar', question_id: q.question_id, metadata: { action: 'integer_attempt' } })
+      onOpenPassModal?.()
+      return
+    }
     setPendingOption('INTEGER')
 
     const answerPromise: Promise<string | null> = Promise.resolve(localQ.correct_option ?? q.correct_option ?? null)
@@ -921,8 +934,21 @@ export default function QuestionViewerClient() {
 
   // ── Rookie Pass entitlement & Free daily attempts restriction ───────────────
   // Free users are restricted on AI solutions & Similar questions after 3 question attempts/day across the app.
+  // Admin-selected hard-limit users cannot view or solve beyond 3 questions/day across all features.
   const [hasPass, setHasPass] = useState<boolean | null>(null) // null = checking directly from DB
   const [isCurrentRestricted, setIsCurrentRestricted] = useState(false)
+  const { hardLimitEnabled, usedCount: dailyUsedCount, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
+  const lastHardBlockedQidRef = useRef<string | null>(null)
+
+  const openHardLimitModal = useCallback((action: string, qid?: string | null) => {
+    if (isPhoneGateOpen()) return
+    track('hard_limit_blocked', {
+      feature: isDaily ? 'daily_practice' : 'question_viewer',
+      question_id: qid ?? undefined,
+      metadata: { action, daily_used: dailyUsedCount },
+    })
+    setShowPassModal(true)
+  }, [isDaily, dailyUsedCount])
 
   // On successful purchase: re-check pass status and unfreeze the current locked solution
   const handlePassSuccess = useCallback(async () => {
@@ -952,22 +978,30 @@ export default function QuestionViewerClient() {
   const { buy: openCheckout, loading: checkoutLoading } = useBuyPass(handlePassSuccess)
 
   // Auto-popup after daily limit reaches: show the Rookie Pass modal once instead of
-  // opening checkout directly. Subsequent unlock button clicks trigger Razorpay checkout.
+  // opening checkout directly. For hard-limit users, always show the Rookie Pass modal.
   const handleOpenPassModalForLimit = useCallback(() => {
     if (isPhoneGateOpen()) return
+    if (hardLimitEnabled) {
+      setShowPassModal(true)
+      return
+    }
     if (!hasPassModalShownToday(userId)) {
       markPassModalShownToday(userId)
       setShowPassModal(true)
     }
-  }, [userId])
+  }, [userId, hardLimitEnabled])
 
   const handleOpenPassModalAfterLimit = useCallback(() => {
     if (isPhoneGateOpen()) return
+    if (hardLimitEnabled) {
+      setShowPassModal(true)
+      return
+    }
     if (!hasPassModalShownToday(userId)) {
       markPassModalShownToday(userId)
       setShowPassModal(true)
     }
-  }, [userId])
+  }, [userId, hardLimitEnabled])
 
   useEffect(() => {
     if (!userId) return
@@ -1104,6 +1138,10 @@ export default function QuestionViewerClient() {
   }, [isDaily, userId])
 
   const loadNextDailySet = async () => {
+    if (isHardLimitReached(hasPass)) {
+      openHardLimitModal('daily_next_set')
+      return
+    }
     setLoadingNextSet(true)
     try {
       const { data: { user } } = await supabase.auth.getUser()
@@ -1558,6 +1596,11 @@ export default function QuestionViewerClient() {
     if (selectedOption !== null || pendingOption !== null) return
     const q = questions[currentIndex]; if (!q) return
 
+    if (isHardLimitReached(hasPass, q.question_id)) {
+      openHardLimitModal('solve_attempt', q.question_id)
+      return
+    }
+
     if (examName === 'JEE Advanced') {
       const isPaid = await ensurePassFresh()
       if (!isPaid) {
@@ -1666,6 +1709,11 @@ export default function QuestionViewerClient() {
   const handleIntegerSubmit = async () => {
     if (isCorrect !== null) return
     const q = questions[currentIndex]; if (!q || !integerAnswer.trim()) return
+
+    if (isHardLimitReached(hasPass, q.question_id)) {
+      openHardLimitModal('integer_attempt', q.question_id)
+      return
+    }
 
     if (examName === 'JEE Advanced') {
       const isPaid = await ensurePassFresh()
@@ -1793,6 +1841,11 @@ export default function QuestionViewerClient() {
     const newGlobal = globalIndex + delta
     if (newLocal < 0 || newGlobal < 0) return
     if (newLocal >= questions.length && newGlobal >= totalCount) return
+    const targetQ = questions[newLocal]
+    if (delta > 0 && isHardLimitReached(hasPass, targetQ?.question_id)) {
+      openHardLimitModal('next_question', targetQ?.question_id)
+      return
+    }
     setCurrentIndex(newLocal)
     setGlobalIndex(newGlobal)
     setTimer(0); setSelectedOption(null); setPendingOption(null); setIsCorrect(null)
@@ -1801,6 +1854,16 @@ export default function QuestionViewerClient() {
     setIntegerAnswer('')
     setIsCurrentRestricted(false)
   }
+
+  const Q = questions[currentIndex]
+  const isCurrentQHardBlocked = Boolean(Q && isHardLimitReached(hasPass, Q.question_id))
+
+  useEffect(() => {
+    if (!loading && Q && isCurrentQHardBlocked && lastHardBlockedQidRef.current !== Q.question_id) {
+      lastHardBlockedQidRef.current = Q.question_id
+      openHardLimitModal('view_question', Q.question_id)
+    }
+  }, [loading, Q, isCurrentQHardBlocked, openHardLimitModal])
 
   // ── Loading screen ────────────────────────────────────────────────────────
   if (loading) {
@@ -1825,7 +1888,6 @@ export default function QuestionViewerClient() {
     )
   }
 
-  const Q = questions[currentIndex]
   const parseShift = (s: string | null) => s?.split('_').join(' ') ?? null
   const progressPct = totalCount > 0 ? ((globalIndex + 1) / totalCount) * 100 : 0
   const atLast = globalIndex >= (totalCount ? totalCount - 1 : questions.length - 1)
@@ -1854,15 +1916,21 @@ export default function QuestionViewerClient() {
       />
 
       {/* ── Pass modal — shown once automatically when the 3-question limit
-           is hit. The buy button inside fires Razorpay directly. ── */}
+           is hit, or on every attempt for admin-selected hard-limit users. ── */}
       <RookiePassModal
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
         isDark={isDark}
         addToast={addToast}
-        title={`Daily free limit reached (${FREE_DAILY_ATTEMPTS_LIMIT}/${FREE_DAILY_ATTEMPTS_LIMIT})`}
-        description={`You've used your ${FREE_DAILY_ATTEMPTS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations, hover-to-understand any equation, and full JEE Advanced access.`}
-        onSuccess={handlePassSuccess}
+        feature={isDaily ? 'daily_practice' : 'question_viewer'}
+        triggerSource={isHardBlocked ? 'hard_limit' : 'daily_limit'}
+        hardLimitBlocked={isHardBlocked}
+        title={isHardBlocked ? undefined : `Daily free limit reached (${FREE_DAILY_ATTEMPTS_LIMIT}/${FREE_DAILY_ATTEMPTS_LIMIT})`}
+        description={isHardBlocked ? undefined : `You've used your ${FREE_DAILY_ATTEMPTS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations, hover-to-understand any equation, and full JEE Advanced access.`}
+        onSuccess={() => {
+          void refreshHardLimit()
+          void handlePassSuccess()
+        }}
       />
 
       {/* ── Focus header ───────────────────────────────────────────────────── */}
@@ -1922,6 +1990,11 @@ export default function QuestionViewerClient() {
       <main className="mx-auto w-full max-w-focus px-4 pt-8">
         {!Q ? (
           <EmptyState icon={Layers} title="No questions here yet" sub="No questions available for this chapter." />
+        ) : isCurrentQHardBlocked ? (
+          <HardLimitGateCard
+            featureName={isDaily ? 'Daily Practice' : 'Question Viewer'}
+            onUnlock={() => openHardLimitModal('unlock_card', Q.question_id)}
+          />
         ) : (
           <motion.div key={`${chapterTitle}-${globalIndex}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
 

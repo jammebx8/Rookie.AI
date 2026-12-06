@@ -39,10 +39,13 @@ import { useConfetti } from '@/components/rookie/stage'
 import { useBuyPass } from '@/components/rookie/sale'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard'
+import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard'
 import {
   FREE_DAILY_SOLUTIONS_LIMIT,
   syncDailyLimitFromDB,
   checkAndConsumeDailySolutionQuota,
+  isHardLimitReached,
+  useHardLimitStatus,
   hasPassModalShownToday,
   markPassModalShownToday,
 } from '../../lib/dailyLimit'
@@ -220,13 +223,30 @@ export default function PracticeClient() {
     }
   }, [userId])
 
+  const { hardLimitEnabled, usedCount: dailyUsedCount, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
+  const lastHardBlockedQidRef = useRef<string | null>(null)
+
+  const openHardLimitModal = useCallback((action: string, qid?: string | null) => {
+    if (isPhoneGateOpen()) return
+    track('hard_limit_blocked', {
+      feature: 'practice',
+      question_id: qid ?? undefined,
+      metadata: { action, daily_used: dailyUsedCount },
+    })
+    setShowPassModal(true)
+  }, [dailyUsedCount])
+
   const openPassModalOnce = useCallback(() => {
     if (isPhoneGateOpen()) return
+    if (hardLimitEnabled) {
+      setShowPassModal(true)
+      return
+    }
     if (!hasPassModalShownToday(userId)) {
       markPassModalShownToday(userId)
       setShowPassModal(true)
     }
-  }, [userId])
+  }, [userId, hardLimitEnabled])
 
   // ── Fetch recommended question ────────────────────────────────────────────
   // Uses adaptive difficulty system from lib/adaptivePractice.ts.
@@ -591,6 +611,11 @@ export default function PracticeClient() {
     // If reviewing a past question, "Next" returns to live question first
     if (isReviewing) { setHistoryIndex(-1); return }
 
+    if (isHardLimitReached(hasPass, nextQuestion?.question_id)) {
+      openHardLimitModal('next_question', nextQuestion?.question_id)
+      return
+    }
+
     // After 10 questions offer a summary (but let user continue)
     if (sessionCount > 0 && sessionCount % 10 === 0) {
       setShowSummary(true)
@@ -645,6 +670,10 @@ export default function PracticeClient() {
   //   4. handlePostAnswer → solution generation starts.
   const handleOptionClick = async (opt: string) => {
     if (selectedOption !== null || pendingOption !== null || !question) return
+    if (isHardLimitReached(hasPass, question.question_id)) {
+      openHardLimitModal('solve_attempt', question.question_id)
+      return
+    }
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
     setPendingOption(opt)
     // correct_option is always present in the DB
@@ -662,6 +691,10 @@ export default function PracticeClient() {
   // ── Integer submit ─────────────────────────────────────────────────────────
   const handleIntegerSubmit = async () => {
     if (isCorrect !== null || !question || !integerAnswer.trim()) return
+    if (isHardLimitReached(hasPass, question.question_id)) {
+      openHardLimitModal('integer_attempt', question.question_id)
+      return
+    }
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
     // correct_option is always present in the DB
     const ans = question.correct_option
@@ -711,6 +744,16 @@ export default function PracticeClient() {
 
   const parseShift = (s: string | null) => s?.split('_').join(' ') ?? null
 
+  const Q = question
+  const isCurrentQHardBlocked = Boolean(!isReviewing && Q && isHardLimitReached(hasPass, Q.question_id))
+
+  useEffect(() => {
+    if (!loadingQ && Q && isCurrentQHardBlocked && lastHardBlockedQidRef.current !== Q.question_id) {
+      lastHardBlockedQidRef.current = Q.question_id
+      openHardLimitModal('view_question', Q.question_id)
+    }
+  }, [loadingQ, Q, isCurrentQHardBlocked, openHardLimitModal])
+
   // ── Loading ────────────────────────────────────────────────────────────────
   if (loadingQ && !question) {
     return (
@@ -741,8 +784,6 @@ export default function PracticeClient() {
       </div>
     )
   }
-
-  const Q = question
 
   // ── Resolve what to show: live question or a history entry ────────────────
   const reviewEntry = isReviewing ? history[historyIndex] : null
@@ -826,9 +867,15 @@ export default function PracticeClient() {
         onClose={() => setShowPassModal(false)}
         isDark={isDark}
         addToast={addToast}
-        title={`Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
-        description={`You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations, adaptive practice solutions, and full JEE Advanced access.`}
-        onSuccess={handlePassSuccess}
+        feature="practice"
+        triggerSource={isHardBlocked ? 'hard_limit' : 'daily_limit'}
+        hardLimitBlocked={isHardBlocked}
+        title={isHardBlocked ? undefined : `Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
+        description={isHardBlocked ? undefined : `You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations, adaptive practice solutions, and full JEE Advanced access.`}
+        onSuccess={() => {
+          void refreshHardLimit()
+          void handlePassSuccess()
+        }}
       />
 
       {/* Session summary */}
@@ -896,6 +943,13 @@ export default function PracticeClient() {
             exit={{ opacity: 0, x: isReviewing ? 14 : -14 }}
             className="space-y-4"
           >
+            {isCurrentQHardBlocked ? (
+              <HardLimitGateCard
+                featureName="Adaptive Practice"
+                onUnlock={() => openHardLimitModal('unlock_card', question.question_id)}
+              />
+            ) : (
+            <>
             {/* ── Question card ───────────────────────────────────────────── */}
             <Card className="sm:p-8">
               <div className="mb-5 flex flex-wrap items-center gap-2">
@@ -1089,6 +1143,8 @@ export default function PracticeClient() {
                   </div>
                 )}
               </>
+            )}
+            </>
             )}
           </motion.div>
         </AnimatePresence>
