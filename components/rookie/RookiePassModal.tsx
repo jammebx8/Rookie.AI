@@ -1,13 +1,14 @@
 'use client'
 
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowRight, BookOpen, Check, ClipboardList, Flame, Loader2, Lock, ShieldCheck, Sparkles, Swords } from 'lucide-react'
+import { ArrowRight, Check, Loader2, ShieldCheck } from 'lucide-react'
 import { triggerCheckout, bustPassCache, checkUserPaidDirectFromDB } from '@/lib/rookiePass'
 import { supabase } from '@/public/src/utils/supabase'
 import { saleMoney, useUserPricing } from '@/lib/sale'
 import { track } from '@/lib/analytics'
 import { FREE_DAILY_SOLUTIONS_LIMIT, isHardLimitActive } from '@/lib/dailyLimit'
 import { Define } from '@/components/rookie/define'
+import { Tag } from '@/components/rookie/ui'
 import { FlipCountdown, OffTag, PASS_BG, STARS, CHECKOUT_START } from '@/components/rookie/sale'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
@@ -18,12 +19,12 @@ export interface RookiePassModalProps {
   onClose: () => void
   isDark?: boolean
   onSuccess?: () => void
-  addToast?: (msg: string, type?: any, dur?: number) => void
+  addToast?: (msg: string, type?: 'success' | 'error' | 'info' | 'coin' | 'bookmark', dur?: number) => void
   limit?: number
   title?: string
   description?: string
   buttonText?: string
-  /** Feature context for analytics & tailored value messaging */
+  /** Feature context for analytics */
   feature?: string
   /** What triggered the modal (e.g. 'hard_limit', 'daily_limit', 'mock_test', 'custom_test') */
   triggerSource?: string
@@ -31,33 +32,16 @@ export interface RookiePassModalProps {
   hardLimitBlocked?: boolean
 }
 
-const LOSS_ITEMS = [
-  {
-    icon: BookOpen,
-    title: 'Chapter PYQs & Daily Practice',
-    detail: 'All JEE Main & Advanced shifts (2013–2026) paused at 3/day',
-  },
-  {
-    icon: Sparkles,
-    title: 'Adaptive Recommendations & AI Buddies',
-    detail: 'Weak-topic targeting, 6 Hinglish mentors & equation hints',
-  },
-  {
-    icon: ClipboardList,
-    title: 'Full PYQ Mock Shifts & Custom Tests',
-    detail: 'Real 3-hr +4/−1 exam simulator & custom chapter papers',
-  },
-  {
-    icon: Swords,
-    title: 'Compete 1v1 Battles',
-    detail: 'Unlimited live matches, Elo rating & Rookie Coins',
-  },
+const HARD_LIMIT_PERKS = [
+  'Unlimited PYQs, Daily Practice & Recommendations',
+  'Full PYQ Mock Shifts & Custom Tests',
+  'Unlimited Compete 1v1 Battles',
+  'Unlimited AI Buddies & Equation Hints',
 ] as const
 
 export default function RookiePassModal({
   isOpen,
   onClose,
-  isDark: _isDark,
   onSuccess,
   addToast,
   limit: _limit = FREE_DAILY_SOLUTIONS_LIMIT,
@@ -102,9 +86,9 @@ export default function RookiePassModal({
     }
   }, [isOpen, feature, triggerSource, isHardBlocked, pricing.price, pricing.saleType])
 
-  const emitToast = (msg: string, type: string = 'info') => {
+  const emitToast = (msg: string, type: 'success' | 'error' | 'info' | 'coin' | 'warning' = 'info') => {
     if (addToast) {
-      addToast(msg, type)
+      addToast(msg, type === 'warning' ? 'error' : type)
     } else {
       if (type === 'error' || type === 'warning') notify.error(msg)
       else if (type === 'coin') notify.coin(msg)
@@ -171,57 +155,31 @@ export default function RookiePassModal({
   }
 
   const resolvedTitle = isHardBlocked
-    ? (title ?? "Don't stop your JEE prep mid-flow")
+    ? (title ?? 'Continue without limits')
     : (title ?? 'Level up with Rookie Pass')
 
   const resolvedDescription = isHardBlocked
-    ? (description ??
-        `You've completed today's ${_limit} free questions. Your daily practice, mocks, recommendations & 1v1 battles are paused until midnight — unlock unlimited access now to keep your rank streak alive.`)
+    ? (description ?? `Free practice pauses after ${_limit} questions a day. Unlock unlimited PYQs, mocks, recommendations & 1v1 battles.`)
     : (description ?? 'Unlock unlimited full PYQ mock shifts, custom test wizard, and complete exam series.')
+
+  const displayPerks = isHardBlocked ? HARD_LIMIT_PERKS : pricing.perks
 
   return (
     <Dialog open={isOpen} modal={!loading} disablePointerDismissal={loading} onOpenChange={open => { if (!open) onClose() }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto rounded-card bg-card p-0 sm:max-w-[460px]">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto rounded-card bg-card p-0 sm:max-w-[440px]">
         <div className="px-6 pt-6 pb-4 pr-12">
           {isHardBlocked && (
-            <div className="mb-2.5 inline-flex items-center gap-1.5 rounded-full bg-amber-500/12 px-2.5 py-1 text-[11px] font-semibold text-amber-700 dark:text-amber-300 ring-1 ring-amber-500/25">
-              <Flame className="size-3.5" />
-              <span>{_limit}/{_limit} Free Questions Used Today · Resets Tomorrow</span>
-            </div>
+            <Tag tone="warning" className="mb-2.5 tabular-nums">
+              {_limit}/{_limit} free questions used today
+            </Tag>
           )}
           <DialogTitle className="text-title font-semibold tracking-[-0.015em] text-foreground">
             {resolvedTitle}
           </DialogTitle>
-          <DialogDescription className="mt-1.5 text-body-sm leading-relaxed text-muted-foreground">
+          <DialogDescription className="mt-1 text-body-sm text-muted-foreground">
             {resolvedDescription}
           </DialogDescription>
         </div>
-
-        {/* Value gap / What is paused vs what they get */}
-        {isHardBlocked && (
-          <div className="mx-6 mb-4 rounded-card border border-border bg-muted/60 p-3.5">
-            <p className="mb-2.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              <Lock className="size-3.5 text-amber-600 dark:text-amber-400" />
-              What&apos;s paused on Free vs unlocked with Rookie Pass
-            </p>
-            <div className="grid gap-2">
-              {LOSS_ITEMS.map((item) => {
-                const Icon = item.icon
-                return (
-                  <div key={item.title} className="flex items-start gap-2.5 text-left">
-                    <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-background text-primary ring-1 ring-border">
-                      <Icon className="size-3.5" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="text-caption font-semibold text-foreground leading-tight">{item.title}</p>
-                      <p className="text-[11px] text-muted-foreground leading-snug">{item.detail}</p>
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
 
         <div className="px-6">
           <div className="relative flex flex-col overflow-hidden rounded-card p-6 text-white" style={{ background: PASS_BG }}>
@@ -234,38 +192,33 @@ export default function RookiePassModal({
               </span>
               {pricing.isSaleLive && <OffTag pct={pricing.discountPct} />}
             </div>
-            <div className="relative mt-5 flex items-baseline gap-2">
+            <div className="relative mt-6 flex items-baseline gap-2">
               <span className="text-display font-bold leading-none tracking-[-0.05em]">{saleMoney(pricing.price)}</span>
               {pricing.isSaleLive && pricing.original > pricing.price && (
                 <span className="text-body font-medium text-white/50 line-through decoration-2">{saleMoney(pricing.original)}</span>
               )}
               <span className="text-label text-white/60">/ {pricing.per}</span>
             </div>
-            <p className="relative mt-2 text-body-sm text-white/75">
-              One payment for 12 months. Just ₹{pricing.perMonth}/month for unlimited JEE prep.
-            </p>
-            <ul className="relative mt-4 flex flex-col gap-2">
-              {pricing.perks.map(p => (
-                <li key={p} className="flex items-center gap-2 text-body-sm text-white/90"><Check className="size-4 shrink-0 text-[#ffd84d]" strokeWidth={2.5} />{p}</li>
-              ))}
-              {isHardBlocked && (
-                <li className="flex items-center gap-2 text-body-sm text-white/90">
+            <p className="relative mt-2 text-body-sm text-white/75">One payment for 12 months. Just ₹{pricing.perMonth} a month.</p>
+            <ul className="relative mt-5 flex flex-col gap-2.5">
+              {displayPerks.map(p => (
+                <li key={p} className="flex items-center gap-2 text-body-sm text-white/90">
                   <Check className="size-4 shrink-0 text-[#ffd84d]" strokeWidth={2.5} />
-                  Unlimited Daily Practice, PYQ Mocks &amp; Compete 1v1
+                  {p}
                 </li>
-              )}
+              ))}
             </ul>
             {pricing.isSaleLive && (
-              <div className="relative mt-5 mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="relative mt-6 mb-3 flex flex-wrap items-center justify-between gap-2">
                 <Define term="timer" className="text-meta font-medium text-white/70">Price goes up in</Define>
                 <FlipCountdown endsAt={pricing.endsAt} tile="bg-white/12 text-white" />
               </div>
             )}
             <button type="button" onClick={handlePurchase} disabled={loading}
-              className="relative mt-2 inline-flex h-11 w-full items-center justify-center gap-2 rounded-control bg-white text-body font-semibold text-[#14295f] transition hover:bg-white/90 active:translate-y-px disabled:opacity-80">
+              className="relative mt-4 inline-flex h-11 w-full items-center justify-center gap-2 rounded-control bg-white text-body font-semibold text-[#14295f] transition hover:bg-white/90 active:translate-y-px disabled:opacity-80">
               {loading
                 ? <><Loader2 className="size-4 animate-spin" /> Connecting…</>
-                : <>{buttonText ?? `Unlock Unlimited Access · ${saleMoney(pricing.price)}`} <ArrowRight className="size-4" /></>}
+                : <>{buttonText ?? `Unlock with Rookie Pass · ${saleMoney(pricing.price)}`} <ArrowRight className="size-4" /></>}
             </button>
           </div>
         </div>
@@ -275,7 +228,7 @@ export default function RookiePassModal({
             <ShieldCheck className="size-4" /> Secure checkout by Razorpay
           </span>
           <Button variant="ghost" onClick={onClose} disabled={loading} className="h-9 rounded-control px-3 text-muted-foreground">
-            {isHardBlocked ? 'Wait until tomorrow' : 'Maybe later'}
+            Maybe later
           </Button>
         </div>
       </DialogContent>
