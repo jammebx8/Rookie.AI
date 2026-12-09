@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useNightOwl } from './theme';
 import { PassMini, SaleBar, useHasPass, useSaleLive } from './sale';
+import { useUserTier } from '@/lib/userTier';
 import { Toaster } from './toast';
 import './rookie.css';
 
@@ -160,7 +161,9 @@ export function AppShell({ children, user, coins, streak, wrongBadge, onLogout, 
   const { dark, toggle } = useNightOwl();
   const hasPass = useHasPass();
   const saleLive = useSaleLive();
-  const showSale = hasPass === false && saleLive;
+  const { isTrial, activeDaysLeft } = useUserTier();
+  // Show bar for active sales (non-pass holders) OR for trial users
+  const showSale = hasPass === false && (saleLive || isTrial);
 
   if (chromeless) return <div className="rk-app min-h-svh bg-muted font-sans">{children}<Toaster /></div>;
 
@@ -197,7 +200,7 @@ export function AppShell({ children, user, coins, streak, wrongBadge, onLogout, 
 
         <SidebarInset className="min-h-svh bg-muted">
           <div className="sticky top-0 z-30">
-            {showSale && <SaleBar />}
+            {showSale && <SaleBar trialDaysLeft={isTrial ? activeDaysLeft : undefined} />}
             <header className="bg-muted/85 px-4 backdrop-blur-md md:px-6">
               <div className="mx-auto flex h-[calc(3.5rem+4px)] w-full max-w-content items-center gap-3">
                 <Link href="/home" className="md:hidden" aria-label="Rookie home">

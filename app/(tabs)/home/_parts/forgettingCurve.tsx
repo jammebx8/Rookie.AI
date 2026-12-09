@@ -119,13 +119,7 @@ export function ForgettingCurveSection() {
     <Section
       title="Chapters you are forgetting"
       text="Live retention from your solved PYQs, mocks & Compete battles, with 24h & 72h spaced-repetition recall checks."
-      action={
-        plan.tier === 'trial' ? (
-          <Tag tone="info">Trial · {plan.activeDaysLeft} active {plan.activeDaysLeft === 1 ? 'day' : 'days'} left</Tag>
-        ) : locked ? (
-          <Tag tone="warning">Rookie Pass</Tag>
-        ) : undefined
-      }
+     
     >
       <Card>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">

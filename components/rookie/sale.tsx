@@ -218,25 +218,85 @@ export function BuyPassButton({ className, children, onSuccess }: { className?: 
   );
 }
 
+/* ── Trial days countdown: converts activeDaysLeft into a DD:HH:MM:SS countdown ending
+      at the end of the last active day. Each active day "uses up" one slot, so we show
+      a wall-clock timer for `activeDaysLeft` whole days from now. ── */
+function useTrialCountdown(activeDaysLeft: number) {
+  // Target = midnight IST at end of `activeDaysLeft` days from now.
+  const endMs = React.useMemo(() => {
+    const now = new Date();
+    // IST midnight after activeDaysLeft days
+    const ist = new Date(now.getTime() + 5.5 * 3600_000);
+    ist.setUTCHours(18, 30, 0, 0); // IST midnight = UTC 18:30
+    ist.setUTCDate(ist.getUTCDate() + activeDaysLeft);
+    return ist.getTime();
+  }, [activeDaysLeft]);
+
+  const [left, setLeft] = React.useState(() => Math.max(0, endMs - Date.now()));
+  React.useEffect(() => {
+    const tick = () => setLeft(Math.max(0, endMs - Date.now()));
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [endMs]);
+
+  const totalSecs = Math.floor(left / 1000);
+  return [
+    Math.floor(totalSecs / 86400),
+    Math.floor((totalSecs % 86400) / 3600),
+    Math.floor((totalSecs % 3600) / 60),
+    totalSecs % 60,
+  ];
+}
+
+function TrialFlipTimer({ activeDaysLeft, tile = 'bg-white/15 text-white' }: { activeDaysLeft: number; tile?: string }) {
+  const groups = useTrialCountdown(activeDaysLeft);
+  return (
+    <span className="inline-flex items-center gap-[3px] text-body-sm" role="timer" aria-label={`Trial ends in ${groups[0]} days`}>
+      {groups.map((g, i) => {
+        const str = String(g).padStart(2, '0');
+        return (
+          <React.Fragment key={i}>
+            {i > 0 && <span aria-hidden className="px-[1px] font-bold opacity-60">:</span>}
+            <FlipDigit d={str[0]} tile={tile} />
+            <FlipDigit d={str[1]} tile={tile} />
+          </React.Fragment>
+        );
+      })}
+    </span>
+  );
+}
+
 /* ── Slim sticky offer bar (top of the content column) ── */
-export function SaleBar() {
+export function SaleBar({ trialDaysLeft }: { trialDaysLeft?: number }) {
   const pricing = useUserPricing();
-  if (!pricing.isSaleLive) return null;
+  const isTrial = typeof trialDaysLeft === 'number' && trialDaysLeft > 0;
+
+  // Show for active sales OR for trial users
+  if (!pricing.isSaleLive && !isTrial) return null;
+
   return (
     <div className="relative overflow-hidden px-4 text-white md:px-6" style={{ background: PASS_BG }}>
       <span aria-hidden className="pointer-events-none absolute inset-0 opacity-40" style={{ backgroundImage: STARS }} />
       <div className="relative mx-auto flex h-12 w-full max-w-content items-center gap-3">
         <p className="min-w-0 truncate text-body-sm">
           <span className="font-semibold">Rookie Pass</span>
-          {pricing.original > pricing.price && (
-            <span className="mx-1.5 text-white/50 line-through">{money(pricing.original)}</span>
-          )}
+          <span className="mx-1.5 text-white/50 line-through">{money(1499)}</span>
           <span className="ml-1.5 font-bold">{money(pricing.price)}</span>
           <span className="text-white/70">/{pricing.per}</span>
         </p>
-        <OffTag className="hidden sm:inline-flex" pct={pricing.discountPct} />
-        <Define term="timer" className="ml-auto hidden text-meta text-white/70 md:inline" side="bottom">Price goes up in</Define>
-        <FlipCountdown endsAt={pricing.endsAt} className="ml-auto text-label md:ml-0" />
+        {pricing.isSaleLive && <OffTag className="hidden sm:inline-flex" pct={pricing.discountPct} />}
+        {pricing.isSaleLive ? (
+          <>
+            <Define term="timer" className="ml-auto hidden text-meta text-white/70 md:inline" side="bottom">Price goes up in</Define>
+            <FlipCountdown endsAt={pricing.endsAt} className="ml-auto text-label md:ml-0" />
+          </>
+        ) : isTrial ? (
+          <>
+            <span className="ml-auto hidden text-meta text-white/70 md:inline">Trial ends in</span>
+            <TrialFlipTimer activeDaysLeft={trialDaysLeft!} tile="bg-white/12 text-white" />
+          </>
+        ) : null}
         <BuyPassButton className="hidden h-8 bg-white px-3 text-label text-[#14295f] hover:bg-white/90 sm:inline-flex">Grab it</BuyPassButton>
       </div>
     </div>
@@ -246,7 +306,7 @@ export function SaleBar() {
 /* ── Main Pass card ── */
 export function PassCard({ className, onSuccess }: { className?: string; onSuccess?: () => void }) {
   const pricing = useUserPricing();
-  const { isTrial, isFree, activeDaysLeft, maxTrialDays, loaded } = useUserTier();
+  const { isFree, loaded } = useUserTier();
   return (
     <div className={cn('relative flex flex-col overflow-hidden rounded-card p-7 text-white', className)} style={{ background: PASS_BG }}>
       <span className="pointer-events-none absolute inset-0 opacity-50" aria-hidden style={{ backgroundImage: STARS }} />
@@ -258,10 +318,6 @@ export function PassCard({ className, onSuccess }: { className?: string; onSucce
         </span>
         {pricing.isSaleLive ? (
           <OffTag pct={pricing.discountPct} />
-        ) : loaded && isTrial ? (
-          <span className="rounded-tag bg-white/15 px-2 py-0.5 text-caption font-semibold text-white tabular-nums">
-            Trial · {activeDaysLeft}/{maxTrialDays} days left
-          </span>
         ) : loaded && isFree ? (
           <span className="rounded-tag bg-white/15 px-2 py-0.5 text-caption font-semibold text-white/85">
             Trial ended
@@ -270,9 +326,7 @@ export function PassCard({ className, onSuccess }: { className?: string; onSucce
       </div>
       <div className="relative mt-7 flex items-baseline gap-2">
         <span className="text-price font-bold leading-none tracking-[-0.05em]">{money(pricing.price)}</span>
-        {pricing.isSaleLive && pricing.original > pricing.price && (
-          <span className="text-body font-medium text-white/50 line-through decoration-2">{money(pricing.original)}</span>
-        )}
+        <span className="text-body font-medium text-white/50 line-through decoration-2">{money(1499)}</span>
         <span className="text-label text-white/60">/ {pricing.per}</span>
       </div>
       <p className="relative mt-2 text-body-sm text-white/75">One payment for 12 months. Just ₹{pricing.perMonth} a month.</p>
