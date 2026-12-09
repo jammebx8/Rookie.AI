@@ -285,7 +285,7 @@ export function SaleBar({ trialDaysLeft }: { trialDaysLeft?: number }) {
           <span className="ml-1.5 font-bold">{money(pricing.price)}</span>
           <span className="text-white/70">/{pricing.per}</span>
         </p>
-        {pricing.isSaleLive && <OffTag className="hidden sm:inline-flex" pct={pricing.discountPct} />}
+        {pricing.isSaleLive ? <OffTag className="hidden sm:inline-flex" pct={pricing.discountPct} /> : <OffTag className="hidden sm:inline-flex" pct={80} />}
         {pricing.isSaleLive ? (
           <>
             <Define term="timer" className="ml-auto hidden text-meta text-white/70 md:inline" side="bottom">Price goes up in</Define>
@@ -322,7 +322,9 @@ export function PassCard({ className, onSuccess }: { className?: string; onSucce
           <span className="rounded-tag bg-white/15 px-2 py-0.5 text-caption font-semibold text-white/85">
             Trial ended
           </span>
-        ) : null}
+        ) : (
+          <OffTag pct={80} />
+        )}
       </div>
       <div className="relative mt-7 flex items-baseline gap-2">
         <span className="text-price font-bold leading-none tracking-[-0.05em]">{money(pricing.price)}</span>
@@ -353,7 +355,6 @@ export function PassCard({ className, onSuccess }: { className?: string; onSucce
 /* ── Compact Pass card (sidebar) ── */
 export function PassMini({ className }: { className?: string }) {
   const pricing = useUserPricing();
-  const { isTrial, activeDaysLeft, maxTrialDays, loaded } = useUserTier();
   return (
     <div className={cn('relative overflow-hidden rounded-card p-4 text-white', className)} style={{ background: PASS_BG }}>
       <span aria-hidden className="pointer-events-none absolute inset-0 opacity-40" style={{ backgroundImage: STARS }} />
@@ -361,16 +362,10 @@ export function PassMini({ className }: { className?: string }) {
         <span className="flex items-center gap-1.5"><Sparkles className="size-3.5 text-[#ffd84d]" /> Rookie Pass</span>
         {pricing.isSaleLive && <OffTag pct={pricing.discountPct} />}
       </div>
-      {loaded && isTrial && (
-        <p className="relative mt-1.5 inline-flex items-center rounded-tag bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white/95 tabular-nums">
-          Trial · {activeDaysLeft}/{maxTrialDays} active days left
-        </p>
-      )}
       <p className="relative mt-2 flex items-baseline gap-1.5">
         <span className="text-heading font-bold leading-none tracking-tight">{money(pricing.price)}</span>
-        {pricing.isSaleLive && pricing.original > pricing.price && (
-          <span className="text-meta text-white/55 line-through">{money(pricing.original)}</span>
-        )}
+        <span className="text-meta text-white/55 line-through">{money(1499)}</span>
+        {!pricing.isSaleLive && <OffTag pct={80} />}
       </p>
       <p className="relative mt-1 text-caption text-white/65">per year · one payment</p>
       <BuyPassButton className="relative mt-3 h-8 w-full bg-white text-label text-[#14295f] hover:bg-white/90">

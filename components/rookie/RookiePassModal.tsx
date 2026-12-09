@@ -33,7 +33,7 @@ export interface RookiePassModalProps {
 }
 
 const HARD_LIMIT_PERKS = [
-  'Vector-matched Similar Questions & Revision',
+  'Similar Questions & Revision',
   'Full PYQ Mock Shifts & Custom Tests',
   'Forgetting Curve & Spaced Repetition Queue',
   'All JEE Advanced PYQs & AI Buddies',
@@ -158,7 +158,7 @@ export default function RookiePassModal({
 
   const resolvedDescription =
     description ??
-    'Get full access to vector-matched Similar Questions, Forgetting Curve Revision, Custom Tests, all PYQ Mock Shifts, and JEE Advanced.'
+    'Get full access to Similar Questions, Forgetting Curve Revision, Custom Tests, all PYQ Mock Shifts, and JEE Advanced.'
 
   const displayPerks = isHardBlocked ? HARD_LIMIT_PERKS : pricing.perks
 
@@ -188,14 +188,13 @@ export default function RookiePassModal({
                 <img src="/brand/rookie-owl.png" alt="" className="size-6 rounded-full" /> Rookie Pass
                 <Define term="yearly" className="rounded-tag bg-white/12 px-1.5 py-0.5 text-caption font-semibold text-white/85">Yearly</Define>
               </span>
-              {pricing.isSaleLive && <OffTag pct={pricing.discountPct} />}
+              {pricing.isSaleLive ? <OffTag pct={pricing.discountPct} /> : <OffTag pct={80} />}
             </div>
             <div className="relative mt-6 flex items-baseline gap-2">
               <span className="text-display font-bold leading-none tracking-[-0.05em]">{saleMoney(pricing.price)}</span>
-              {pricing.isSaleLive && pricing.original > pricing.price && (
-                <span className="text-body font-medium text-white/50 line-through decoration-2">{saleMoney(pricing.original)}</span>
-              )}
+              <span className="text-body font-medium text-white/50 line-through decoration-2">{saleMoney(1499)}</span>
               <span className="text-label text-white/60">/ {pricing.per}</span>
+              {!pricing.isSaleLive && <OffTag pct={80} />}
             </div>
             <p className="relative mt-2 text-body-sm text-white/75">One payment for 12 months. Just ₹{pricing.perMonth} a month.</p>
             <ul className="relative mt-5 flex flex-col gap-2.5">

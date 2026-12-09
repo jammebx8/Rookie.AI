@@ -128,7 +128,7 @@ export function ForgettingCurveSection() {
               icon={BrainCircuit}
               label="Spaced repetition"
               title={headline}
-              text="Serves vector-matched similar questions for misses and slow solves so you test real recall — never memorized options."
+              text="Serves similar questions for misses and slow solves so you test real recall — never memorized options."
             />
           </div>
 

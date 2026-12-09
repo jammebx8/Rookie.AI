@@ -388,7 +388,7 @@ export default function RevisionClient() {
               : `${dueCount} spaced-repetition recall questions waiting`}
           </h1>
           <Meta className="mt-1.5 block">
-            Your 5 active trial days are complete. Unlock Rookie Pass to practice your 24h & 72h spaced-repetition queue with vector-matched similar questions.
+            Your 5 active trial days are complete. Unlock Rookie Pass to practice your 24h & 72h spaced-repetition queue with similar questions.
           </Meta>
 
           <div className="mt-6 flex flex-col gap-2">

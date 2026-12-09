@@ -698,7 +698,7 @@ function SimilarQuestionsPanel({
                   Similar Questions Locked
                 </h3>
                 <p className="mt-1 text-body-sm text-muted-foreground max-w-lg">
-                  Your 5-day free trial has ended. Upgrade to Rookie Pass to unlock vector-matched similar questions for every PYQ.
+                  Your 5-day free trial has ended. Upgrade to Rookie Pass to unlock similar questions for every PYQ.
                 </p>
               </div>
             </div>
@@ -1756,7 +1756,7 @@ export default function QuestionViewerClient() {
         feature={isDaily ? 'daily_practice' : 'similar'}
         triggerSource="similar_gate"
         title="Unlock Similar Questions with Rookie Pass"
-        description="Your 5-day free trial has ended. Upgrade to Rookie Pass for unlimited vector-matched Similar Questions, Custom & Mock Tests, and Forgetting Curve Revision."
+        description="Your 5-day free trial has ended. Upgrade to Rookie Pass for unlimited Similar Questions, Custom & Mock Tests, and Forgetting Curve Revision."
         onSuccess={() => {
           void refreshTier(true)
           void refreshHardLimit()

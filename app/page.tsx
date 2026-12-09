@@ -41,7 +41,7 @@ const PASS_PRICE = sale.price;
 const PASS_PER_MONTH = salePerMonth;
 
 const PLAN_FREE = ['5-day full access trial (active days)', 'Unlimited Question Viewer & AI solutions', 'Daily Practice, Adaptive Practice & Compete'];
-const PLAN_PASS = ['Vector-matched Similar Questions & Revision', 'All PYQ Mock Shifts & Custom Tests', 'JEE Advanced PYQs & Forgetting Curve'];
+const PLAN_PASS = ['Similar Questions & Revision', 'All PYQ Mock Shifts & Custom Tests', 'JEE Advanced PYQs & Forgetting Curve'];
 
 type Testimonial = { q: string; n: string; m: string; t: string; photo?: string | null };
 
