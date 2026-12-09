@@ -14,9 +14,8 @@ import { cn } from '@/lib/utils'
 import { supabase } from '../../../public/src/utils/supabase'
 import type { TestAttemptRow } from '../../../features/tests/types'
 import { WizardModal } from '../../../features/tests/WizardModal'
-import { bustPassCache, checkUserPaidDirectFromDB, hasRookiePass } from '../../../lib/rookiePass'
-import { isHardLimitReached, syncDailyLimitFromDB, useHardLimitStatus } from '../../../lib/dailyLimit'
-import { track } from '../../../lib/analytics'
+import { bustPassCache } from '../../../lib/rookiePass'
+import { fetchUserTier, useUserTier } from '../../../lib/userTier'
 import { notify } from '@/components/rookie/toast'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 
@@ -30,9 +29,6 @@ interface PYQShift {
   dbTable:    'jee_mains' | 'jee_adv'
   durationSeconds: number
 }
-
-// The single free shift for non-pass users
-const FREE_SHIFT = 'JEE Main 2024 (Online) 9th April Evening Shift'
 
 const JEE_MAIN_SHIFTS: PYQShift[] = [
   { exam_shift: 'JEE Main 2024 (Online) 9th April Evening Shift',    physics: 30, chemistry: 30, maths: 30, total: 90, dbTable: 'jee_mains', durationSeconds: 10800 },
@@ -159,57 +155,24 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
   const [expanded,    setExpanded]    = useState(false)
   const [filterExam,  setFilterExam]  = useState<ExamFilter>('JEE Main')
   const [starting,    setStarting]    = useState<string | null>(null)
-  const [hasPass,     setHasPass]     = useState<boolean | null>(null)
   const [showPassModal, setShowPassModal] = useState(false)
   const pricing = useUserPricing()
-  const { isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
-
-  // Check Rookie Pass on mount + listen for updates
-  useEffect(() => {
-    let mounted = true
-    const checkPass = async (force = false) => {
-      try {
-        const pass = await hasRookiePass(undefined, force)
-        if (mounted) setHasPass(pass)
-      } catch { if (mounted) setHasPass(false) }
-    }
-    checkPass()
-    const handleUpdate = () => { checkPass(true) }
-    window.addEventListener('rookiePassUpdated', handleUpdate)
-    return () => {
-      mounted = false
-      window.removeEventListener('rookiePassUpdated', handleUpdate)
-    }
-  }, [])
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier()
+  const hasPass = !tierLoaded ? null : hasFullAccess
 
   const shifts = filterExam === 'JEE Main' ? JEE_MAIN_SHIFTS : JEE_ADV_SHIFTS
   const visible = expanded ? shifts : shifts.slice(0, SHIFTS_PREVIEW)
 
-  const isUnlocked = (shift: PYQShift) => hasPass || shift.exam_shift === FREE_SHIFT
+  const isUnlocked = () => hasFullAccess
 
   const handleStart = async (shift: PYQShift) => {
-    const isFree = shift.exam_shift === FREE_SHIFT
-    let unlocked = isFree || hasPass === true
-
-    let directPassVal = hasPass
-    // Direct real-time DB verification before start or pay
+    let unlocked = hasFullAccess
     try {
-      const { checkUserPaidDirectFromDB } = await import('../../../lib/rookiePass')
-      const [directPass] = await Promise.all([
-        checkUserPaidDirectFromDB(),
-        refreshHardLimit(),
-      ])
-      directPassVal = directPass
-      setHasPass(directPass)
-      unlocked = isFree || directPass
+      const freshTier = await fetchUserTier(true)
+      unlocked = freshTier.hasFullAccess
+      if (unlocked !== hasFullAccess) void refreshTier()
     } catch {
-      if (!isFree) unlocked = false
-    }
-
-    if (isHardLimitReached(directPassVal)) {
-      void track('hard_limit_blocked', { feature: 'mock_test', metadata: { action: 'start_pyq_mock', exam_shift: shift.exam_shift } })
-      setShowPassModal(true)
-      return
+      unlocked = false
     }
 
     if (!unlocked) {
@@ -260,20 +223,20 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
         ))}
       </div>
 
-      {!hasPass && filterExam === 'JEE Advanced' && (
+      {hasPass === false && (
         <button
           type="button"
           onClick={() => setShowPassModal(true)}
           className="mt-3 flex items-center gap-1.5 text-meta text-muted-foreground hover:text-foreground transition text-left"
         >
-          <Lock className="size-3.5" /> Advanced mocks need Rookie Pass · {saleMoney(pricing.price)}/year
+          <Lock className="size-3.5" /> PYQ Mocks need Rookie Pass · {saleMoney(pricing.price)}/year
         </button>
       )}
 
       <div className="mt-4 flex flex-col gap-1.5">
         {visible.map(shift => {
           const isLoadingThis = starting === shift.exam_shift
-          const unlocked = isUnlocked(shift)
+          const unlocked = isUnlocked()
           return (
             <ListRow
               key={shift.exam_shift}
@@ -296,7 +259,6 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
                 <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
               ) : unlocked ? (
                 <span className="flex shrink-0 items-center gap-1 text-label font-semibold text-primary">
-                  {shift.exam_shift === FREE_SHIFT && !hasPass && <Tag tone="blue" className="mr-1">Free</Tag>}
                   Start <ChevronRight className="size-4" />
                 </span>
               ) : (
@@ -322,15 +284,13 @@ function PYQMockSection({ attempts, onStarted }: { attempts: TestAttemptRow[]; o
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
         feature="mock_test"
-        triggerSource={isHardBlocked ? 'hard_limit' : 'mock_test_gate'}
-        hardLimitBlocked={isHardBlocked}
+        triggerSource="mock_test_gate"
         onSuccess={() => {
-          setHasPass(true)
           bustPassCache()
-          void refreshHardLimit()
+          void refreshTier()
         }}
-        title={isHardBlocked ? undefined : 'Unlock all PYQ Mock Papers'}
-        description={isHardBlocked ? undefined : 'Access all full-length JEE Main & Advanced official shifts with authentic test simulation, real marking, and AI solutions.'}
+        title="Unlock all PYQ Mock Papers"
+        description="Access all full-length JEE Main & Advanced official shifts with authentic test simulation, real marking, and AI solutions."
       />
     </Card>
   )
@@ -405,40 +365,21 @@ export default function TestsPage() {
   const [attempts,   setAttempts]   = useState<TestAttemptRow[]>([])
   const [loading,    setLoading]    = useState(true)
   const [userId,     setUserId]     = useState<string | null>(null)
-  const [hasPass,    setHasPass]    = useState<boolean | null>(null)
   const [checkingPass, setCheckingPass] = useState(false)
   const [showCustomPassModal, setShowCustomPassModal] = useState(false)
-  const { isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
-
-  useEffect(() => {
-    let mounted = true
-    const checkPass = async (force = false) => {
-      try {
-        const pass = await hasRookiePass(undefined, force)
-        if (mounted) setHasPass(pass)
-      } catch {
-        if (mounted) setHasPass(false)
-      }
-    }
-    checkPass()
-    const handleUpdate = () => { checkPass(true) }
-    window.addEventListener('rookiePassUpdated', handleUpdate)
-    return () => {
-      mounted = false
-      window.removeEventListener('rookiePassUpdated', handleUpdate)
-    }
-  }, [])
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier()
+  const hasPass = !tierLoaded ? null : hasFullAccess
 
   const handleCreateCustomTest = useCallback(async () => {
-    if (hasPass === true) {
+    if (hasFullAccess) {
       setWizardOpen(true)
       return
     }
     setCheckingPass(true)
     try {
-      const directPass = await checkUserPaidDirectFromDB()
-      setHasPass(directPass)
-      if (directPass) {
+      const freshTier = await fetchUserTier(true)
+      if (freshTier.hasFullAccess) {
+        void refreshTier()
         setWizardOpen(true)
       } else {
         setShowCustomPassModal(true)
@@ -448,7 +389,7 @@ export default function TestsPage() {
     } finally {
       setCheckingPass(false)
     }
-  }, [hasPass])
+  }, [hasFullAccess, refreshTier])
 
   const loadAttempts = useCallback(async (uid: string) => {
     setLoading(true)
@@ -462,7 +403,6 @@ export default function TestsPage() {
       if (user) {
         setUserId(user.id)
         loadAttempts(user.id)
-        void syncDailyLimitFromDB(user.id)
       }
       else setLoading(false)
     })
@@ -472,11 +412,6 @@ export default function TestsPage() {
 
   const handleView = (attempt: TestAttemptRow) => {
     if (attempt.status === 'in_progress') {
-      if (isHardLimitReached(hasPass)) {
-        void track('hard_limit_blocked', { feature: 'mock_test', test_id: attempt.id, metadata: { action: 'resume_test' } })
-        setShowCustomPassModal(true)
-        return
-      }
       router.push(`/tests/${attempt.id}`)
     }
     else router.push(`/tests/${attempt.id}/result`)
@@ -549,17 +484,15 @@ export default function TestsPage() {
         isOpen={showCustomPassModal}
         onClose={() => setShowCustomPassModal(false)}
         feature="custom_test"
-        triggerSource={isHardBlocked ? 'hard_limit' : 'custom_test_gate'}
-        hardLimitBlocked={isHardBlocked}
+        triggerSource="custom_test_gate"
         onSuccess={() => {
-          setHasPass(true)
           bustPassCache()
-          void refreshHardLimit()
+          void refreshTier()
           setShowCustomPassModal(false)
-          if (!isHardBlocked) setWizardOpen(true)
+          setWizardOpen(true)
         }}
-        title={isHardBlocked ? undefined : 'Unlock Custom Tests with Rookie Pass'}
-        description={isHardBlocked ? undefined : 'Custom tests are a Rookie Pass feature. Build unlimited custom papers across any JEE Main years, subjects, chapters, and duration.'}
+        title="Unlock Custom Tests with Rookie Pass"
+        description="Custom tests are a Rookie Pass feature. Build unlimited custom papers across any JEE Main years, subjects, chapters, and duration."
       />
     </Page>
   )

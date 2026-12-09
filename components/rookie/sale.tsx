@@ -5,6 +5,7 @@ import { ArrowRight, Check, Loader2, Sparkles } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { saleMoney as money, saleOff as off, salePerMonth as perMonth, useUserPricing } from '@/lib/sale';
 import { bustPassCache, checkUserPaidDirectFromDB, hasRookiePass, triggerCheckout } from '@/lib/rookiePass';
+import { useUserTier } from '@/lib/userTier';
 import { supabase } from '@/public/src/utils/supabase';
 import { Define } from './define';
 import { notify } from './toast';
@@ -245,16 +246,27 @@ export function SaleBar() {
 /* ── Main Pass card ── */
 export function PassCard({ className, onSuccess }: { className?: string; onSuccess?: () => void }) {
   const pricing = useUserPricing();
+  const { isTrial, isFree, activeDaysLeft, maxTrialDays, loaded } = useUserTier();
   return (
     <div className={cn('relative flex flex-col overflow-hidden rounded-card p-7 text-white', className)} style={{ background: PASS_BG }}>
       <span className="pointer-events-none absolute inset-0 opacity-50" aria-hidden style={{ backgroundImage: STARS }} />
-      <div className="relative flex items-center justify-between">
+      <div className="relative flex items-center justify-between gap-2">
         <span className="flex items-center gap-2 text-body-sm font-semibold">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/brand/rookie-owl.png" alt="" className="size-6 rounded-full" /> Rookie Pass
           <Define term="yearly" className="rounded-tag bg-white/12 px-1.5 py-0.5 text-caption font-semibold text-white/85">Yearly</Define>
         </span>
-        {pricing.isSaleLive && <OffTag pct={pricing.discountPct} />}
+        {pricing.isSaleLive ? (
+          <OffTag pct={pricing.discountPct} />
+        ) : loaded && isTrial ? (
+          <span className="rounded-tag bg-white/15 px-2 py-0.5 text-caption font-semibold text-white tabular-nums">
+            Trial · {activeDaysLeft}/{maxTrialDays} days left
+          </span>
+        ) : loaded && isFree ? (
+          <span className="rounded-tag bg-white/15 px-2 py-0.5 text-caption font-semibold text-white/85">
+            Trial ended
+          </span>
+        ) : null}
       </div>
       <div className="relative mt-7 flex items-baseline gap-2">
         <span className="text-price font-bold leading-none tracking-[-0.05em]">{money(pricing.price)}</span>
@@ -287,6 +299,7 @@ export function PassCard({ className, onSuccess }: { className?: string; onSucce
 /* ── Compact Pass card (sidebar) ── */
 export function PassMini({ className }: { className?: string }) {
   const pricing = useUserPricing();
+  const { isTrial, activeDaysLeft, maxTrialDays, loaded } = useUserTier();
   return (
     <div className={cn('relative overflow-hidden rounded-card p-4 text-white', className)} style={{ background: PASS_BG }}>
       <span aria-hidden className="pointer-events-none absolute inset-0 opacity-40" style={{ backgroundImage: STARS }} />
@@ -294,6 +307,11 @@ export function PassMini({ className }: { className?: string }) {
         <span className="flex items-center gap-1.5"><Sparkles className="size-3.5 text-[#ffd84d]" /> Rookie Pass</span>
         {pricing.isSaleLive && <OffTag pct={pricing.discountPct} />}
       </div>
+      {loaded && isTrial && (
+        <p className="relative mt-1.5 inline-flex items-center rounded-tag bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white/95 tabular-nums">
+          Trial · {activeDaysLeft}/{maxTrialDays} active days left
+        </p>
+      )}
       <p className="relative mt-2 flex items-baseline gap-1.5">
         <span className="text-heading font-bold leading-none tracking-tight">{money(pricing.price)}</span>
         {pricing.isSaleLive && pricing.original > pricing.price && (

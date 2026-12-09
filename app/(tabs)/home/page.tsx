@@ -13,6 +13,7 @@ import { getGreeting } from './_parts/constants';
 import { resumeHref, useDailyGoal, useRecentSession, useStreak } from './_parts/hooks';
 import { LongestMetric, MonthDaysMetric, StreakMetric, TodayMetric } from './_parts/metrics';
 import { ContinueSection, MotivationHeadline } from './_parts/continue';
+import { ForgettingCurveSection } from './_parts/forgettingCurve';
 import { BuddyHomeMessage } from './_parts/buddyMessage';
 import { RecommendedQuestionCard } from './_parts/recommended';
 import { RookiePassBanner } from './_parts/pass';
@@ -173,6 +174,9 @@ export default function HomePage() {
           <LongestMetric longest={streakData.longest} />
           <MonthDaysMetric activeDays={streakData.activeDays} />
         </Row>
+
+        {/* ── Chapters you are forgetting ── */}
+        <ForgettingCurveSection />
 
         {/* ── Continue ── */}
         <ContinueSection session={session} loading={sessionLoading} />

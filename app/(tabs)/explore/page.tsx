@@ -4,7 +4,8 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
 import { ArrowRight, Atom, FlaskConical, Lock, Sigma, type LucideIcon } from 'lucide-react';
-import { hasRookiePass, bustPassCache } from '@/lib/rookiePass';
+import { bustPassCache } from '@/lib/rookiePass';
+import { fetchUserTier, useUserTier } from '@/lib/userTier';
 import { Page, PageHeader, Row, Chip, Tag, Meta, Skeleton, cardCls } from '@/components/rookie/ui';
 import { Define } from '@/components/rookie/define';
 import { PassPitch, useCloseOnCheckout, useBuyPass } from '@/components/rookie/sale';
@@ -68,35 +69,18 @@ function SubjectSkeleton() {
 export default function ExplorePage() {
   const [selectedExam, setSelectedExam] = useState<string>(EXAMS[0].name);
   const [showSkeleton, setShowSkeleton] = useState(false);
-  const [hasPass,      setHasPass]      = useState<boolean | null>(null);
   const [pendingExam,  setPendingExam]  = useState<string>(EXAMS[0].name);
   const [showPassModal, setShowPassModal] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const router   = useRouter();
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier();
+  const hasPass = !tierLoaded ? null : hasFullAccess;
 
   const handlePassSuccess = useCallback(() => {
     bustPassCache();
-    setHasPass(true);
-  }, []);
+    void refreshTier();
+  }, [refreshTier]);
   const { buy: buyPass, loading: buyLoading } = useBuyPass(handlePassSuccess);
-
-  // Check pass from DB on mount + listen for updates
-  useEffect(() => {
-    let mounted = true;
-    const checkPass = async (force = false) => {
-      try {
-        const pass = await hasRookiePass(undefined, force);
-        if (mounted) setHasPass(pass);
-      } catch { if (mounted) setHasPass(false); }
-    };
-    checkPass();
-    const handleUpdate = () => { checkPass(true); };
-    window.addEventListener('rookiePassUpdated', handleUpdate);
-    return () => {
-      mounted = false;
-      window.removeEventListener('rookiePassUpdated', handleUpdate);
-    };
-  }, []);
 
   // Cleanup on unmount
   useEffect(() => () => { if (timerRef.current) clearTimeout(timerRef.current); }, []);
@@ -112,11 +96,10 @@ export default function ExplorePage() {
   };
 
   const handleSubjectPress = useCallback(async (subject: Subject) => {
-    // Gate: JEE Advanced requires a pass
+    // Gate: JEE Advanced requires paid pass or active 5-day trial
     if (selectedExam === 'JEE Advanced') {
-      const pass = await hasRookiePass(undefined, true);
-      setHasPass(pass);
-      if (!pass) {
+      const tier = await fetchUserTier(true);
+      if (!tier.hasFullAccess) {
         setShowPassModal(true);
         return;
       }
@@ -261,7 +244,7 @@ export default function ExplorePage() {
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
         onSuccess={() => {
-          setHasPass(true);
+          void refreshTier();
           bustPassCache();
         }}
         title="Unlock JEE Advanced with Rookie Pass"

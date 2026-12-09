@@ -11,9 +11,7 @@ import { CompeteResult } from './_parts/CompeteResult';
 import { track } from '@/lib/analytics';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
 import { Toaster } from '@/components/rookie/toast';
-import { hasRookiePass } from '@/lib/rookiePass';
-import { isHardLimitReached, syncDailyLimitFromDB, useHardLimitStatus } from '@/lib/dailyLimit';
-import RookiePassModal from '@/components/rookie/RookiePassModal';
+import { syncDailyLimitFromDB } from '@/lib/dailyLimit';
 import {
   getCompeteUserStats,
   computeMatchPlan,
@@ -53,28 +51,6 @@ export default function CompetePage() {
   const [opponentAnswers, setOpponentAnswers] = useState<boolean[]>([]);
   const [coinsDelta, setCoinsDelta] = useState(0);
   const [newCoins, setNewCoins] = useState(0);
-  const [hasPass, setHasPass] = useState<boolean | null>(null);
-  const [showPassModal, setShowPassModal] = useState(false);
-  const { hardLimitEnabled, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass);
-
-  useEffect(() => {
-    let mounted = true;
-    const syncPass = async (force = false) => {
-      try {
-        const pass = await hasRookiePass(undefined, force);
-        if (mounted) setHasPass(pass);
-      } catch {
-        if (mounted) setHasPass(false);
-      }
-    };
-    void syncPass();
-    const onUpdate = () => void syncPass(true);
-    window.addEventListener('rookiePassUpdated', onUpdate);
-    return () => {
-      mounted = false;
-      window.removeEventListener('rookiePassUpdated', onUpdate);
-    };
-  }, []);
 
   useEffect(() => {
     if (userId) void syncDailyLimitFromDB(userId);
@@ -131,13 +107,6 @@ export default function CompetePage() {
 
   // ── Step 0 -> Step 1: Start Matchmaking ──
   const handleStartMatchmaking = useCallback(async () => {
-    await refreshHardLimit();
-    if (isHardLimitReached(hasPass)) {
-      track('hard_limit_blocked', { feature: 'compete', metadata: { action: 'start_matchmaking' } });
-      setShowPassModal(true);
-      return;
-    }
-
     const currentStats = getCompeteUserStats();
     setUserStats(currentStats);
     setRematchCount(0);
@@ -152,7 +121,7 @@ export default function CompetePage() {
     });
 
     setStage('matchmaking');
-  }, [hasPass, refreshHardLimit]);
+  }, []);
 
   // ── Step 1 -> Step 2: Match Found ──
   const handleMatchFound = useCallback((opp: CompeteOpponent) => {
@@ -216,13 +185,6 @@ export default function CompetePage() {
   const handleRematch = useCallback(async (): Promise<'accepted' | 'declined' | 'blocked'> => {
     if (!opponent) return 'declined';
 
-    await refreshHardLimit();
-    if (isHardLimitReached(hasPass)) {
-      track('hard_limit_blocked', { feature: 'compete', metadata: { action: 'rematch' } });
-      setShowPassModal(true);
-      return 'blocked';
-    }
-
     track('compete_rematch_clicked', {
       feature: 'compete',
       metadata: {
@@ -266,7 +228,7 @@ export default function CompetePage() {
 
     setRematchCount((c) => c + 1);
     return 'accepted';
-  }, [opponent, hasPass, refreshHardLimit, rematchCount]);
+  }, [opponent, rematchCount]);
 
   const handleStartRematchCountdown = useCallback(() => {
     setStage('countdown');
@@ -330,8 +292,6 @@ export default function CompetePage() {
             userName={userName}
             userAvatar={userAvatar}
             userCoins={userCoins}
-            hardLimitEnabled={hardLimitEnabled && hasPass !== true}
-            onHardLimitBlocked={() => setShowPassModal(true)}
             onBattleFinished={handleBattleFinished}
           />
         )}
@@ -357,18 +317,6 @@ export default function CompetePage() {
         )}
       </main>
       <Toaster />
-      <RookiePassModal
-        isOpen={showPassModal}
-        onClose={() => setShowPassModal(false)}
-        feature="compete"
-        triggerSource={isHardBlocked ? 'hard_limit' : 'compete_gate'}
-        hardLimitBlocked={isHardBlocked}
-        onSuccess={() => {
-          setHasPass(true);
-          void refreshHardLimit();
-          setShowPassModal(false);
-        }}
-      />
     </div>
   );
 }

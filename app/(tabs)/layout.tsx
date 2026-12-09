@@ -36,14 +36,20 @@ export default function TabLayout({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Streak (read-only, from the same local cache Home writes)
+  // Streak (read-only, from the same local cache Home writes + live streakUpdated event)
   useEffect(() => {
     const read = () => { try { setStreak(readStreakFromLocal().current || 0); } catch {} };
     read();
     const onStorage = (e: StorageEvent) => { if (e.key === 'rookie_streak_data') read(); };
+    const onStreakUpdated = () => read();
     window.addEventListener('storage', onStorage);
     window.addEventListener('focus', read);
-    return () => { window.removeEventListener('storage', onStorage); window.removeEventListener('focus', read); };
+    window.addEventListener('streakUpdated', onStreakUpdated);
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      window.removeEventListener('focus', read);
+      window.removeEventListener('streakUpdated', onStreakUpdated);
+    };
   }, []);
 
   useEffect(() => {

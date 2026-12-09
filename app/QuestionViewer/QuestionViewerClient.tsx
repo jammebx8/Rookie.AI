@@ -15,7 +15,6 @@ import { updateStreak } from '../../public/src/utils/streakUtils'
 import { updateAbilityVector } from '../../lib/recommendation'
 import { sortByDifficulty, autoBookmarkWrong } from '../../lib/adaptivePractice'
 import { renderContent } from '../components/renderContent'
-import { SolutionWithEquationHints } from '../components/SolutionWithEquationHints'
 import { track } from '../../lib/analytics'
 import { cn } from '@/lib/utils'
 import { useIsDark } from '@/components/rookie/theme'
@@ -31,15 +30,13 @@ import {
   FREE_DAILY_SOLUTIONS_LIMIT,
   syncDailyLimitFromDB,
   checkAndConsumeDailySolutionQuota,
-  isDailySolutionRestricted,
-  isHardLimitReached,
   useHardLimitStatus,
   hasPassModalShownToday,
   markPassModalShownToday,
 } from '../../lib/dailyLimit'
+import { fetchUserTier, recordTrialActiveDay, useUserTier } from '../../lib/userTier'
 import { getOrGenerateBuddySolution, type QuestionTable } from '../../lib/buddySolutions'
 import { LockedSolutionCard, LockedSolutionRow } from '@/components/rookie/LockedSolutionCard'
-import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard'
 import { competeAudio } from '@/lib/competeAudio'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -337,16 +334,12 @@ function SimilarQuestionCard({
   const postAnswerMeta = (correct: boolean) => {
     if (correct) competeAudio.playCorrect()
     else competeAudio.playWrong()
+    updateStreak()
     addToast(correct ? `✓ Correct! Keep going!` : '✗ Not quite — check the solution', correct ? 'coin' : 'error', 3000)
   }
 
   const handleOption = async (opt: string) => {
     if (selectedOption !== null || pendingOption !== null) return
-    if (isHardLimitReached(hasPass, q.question_id)) {
-      track('hard_limit_blocked', { feature: 'similar', question_id: q.question_id, metadata: { action: 'solve_attempt' } })
-      onOpenPassModal?.()
-      return
-    }
     questionStartTime.current = Date.now()
     setPendingOption(opt)
 
@@ -354,29 +347,7 @@ function SimilarQuestionCard({
     const normalize = (v: string | null) =>
       v?.replace(/option_?/gi, '').replace(/[^a-dA-D]/g, '').slice(0, 1).toLowerCase() ?? ''
 
-    const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass)
-
-    if (quota.restricted || cardRestricted) {
-      setCardRestricted(true)
-      const ans = await answerPromise
-      const correct = normalize(opt) === normalize(ans)
-      setIsCorrect(correct)
-      setSelectedOption(opt)
-      setPendingOption(null)
-      postAnswerMeta(correct)
-      recordSolvedQuestion(q.question_id, {
-        correct,
-        timeSec: Math.max(0, Math.floor((Date.now() - questionStartTime.current) / 1000)),
-        chapter: q.chapter || chapterTitle,
-        subject: q.subject || subjectName,
-        imageKey,
-      })
-      setSolutionRequested(true)
-      setSolutionLoading(false)
-      addToast(`Daily limit reached (${FREE_DAILY_ATTEMPTS_LIMIT}/${FREE_DAILY_ATTEMPTS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`, 'warning', 3500)
-      if (!isPhoneGateOpen()) onOpenPassModal?.()
-      return
-    }
+    checkAndConsumeDailySolutionQuota(q.question_id, true)
 
     setCardRestricted(false)
     setSolutionRequested(true); setSolutionLoading(true)
@@ -422,46 +393,14 @@ function SimilarQuestionCard({
     const sol = await solutionPromise
     setSolution(reconcileAnswerLine(sol, ans))
     setSolutionLoading(false)
-
-    if (!hasPass && quota.justHitLimit) {
-      onQuotaJustHitLimit?.()
-    }
   }
 
   const handleIntegerSubmit = async () => {
     if (isCorrect !== null || !integerAnswer.trim()) return
-    if (isHardLimitReached(hasPass, q.question_id)) {
-      track('hard_limit_blocked', { feature: 'similar', question_id: q.question_id, metadata: { action: 'integer_attempt' } })
-      onOpenPassModal?.()
-      return
-    }
     setPendingOption('INTEGER')
 
     const answerPromise: Promise<string | null> = Promise.resolve(localQ.correct_option ?? q.correct_option ?? null)
-    const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass)
-
-    if (quota.restricted || cardRestricted) {
-      setCardRestricted(true)
-      const ans = await answerPromise
-      const u = parseFloat(integerAnswer.trim()), c = parseFloat(ans || '')
-      const correct = !isNaN(u) && !isNaN(c) ? u === c : integerAnswer.trim() === (ans || '').trim()
-      setIsCorrect(correct)
-      setSelectedOption('INTEGER')
-      setPendingOption(null)
-      postAnswerMeta(correct)
-      recordSolvedQuestion(q.question_id, {
-        correct,
-        timeSec: Math.max(0, Math.floor((Date.now() - questionStartTime.current) / 1000)),
-        chapter: q.chapter || chapterTitle,
-        subject: q.subject || subjectName,
-        imageKey,
-      })
-      setSolutionRequested(true)
-      setSolutionLoading(false)
-      addToast(`Daily limit reached (${FREE_DAILY_ATTEMPTS_LIMIT}/${FREE_DAILY_ATTEMPTS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`, 'warning', 3500)
-      if (!isPhoneGateOpen()) onOpenPassModal?.()
-      return
-    }
+    checkAndConsumeDailySolutionQuota(q.question_id, true)
 
     setCardRestricted(false)
     setSolutionRequested(true); setSolutionLoading(true)
@@ -508,10 +447,6 @@ function SimilarQuestionCard({
     const sol = await solutionPromise
     setSolution(reconcileAnswerLine(sol, ans))
     setSolutionLoading(false)
-
-    if (!hasPass && quota.justHitLimit) {
-      onQuotaJustHitLimit?.()
-    }
   }
 
   const handleFollowup = async () => {
@@ -609,20 +544,9 @@ function SimilarQuestionCard({
                 <SolutionLines widths={[100, 85, 92, 70, 80]} />
               ) : (
                 <>
-                  <SolutionWithEquationHints
-                    solution={solution}
-                    isDark={isDark}
-                    apiBase={API_BASE}
-                    buddyId={buddyId}
-                    buddyName={buddy.name}
-                    buddySystemPrompt={buddy.systemPrompt}
-                    questionText={q.question_text ?? ''}
-                    feature="similar"
-                    questionId={q.question_id}
-                    subject={subjectName}
-                    chapter={chapterTitle}
-                    className="whitespace-pre-wrap rounded-control bg-muted p-4 text-body-sm leading-relaxed text-foreground"
-                  />
+                  <div className="whitespace-pre-wrap rounded-control bg-muted p-4 text-body-sm leading-relaxed text-foreground">
+                    {renderLatex(solution, isDark)}
+                  </div>
                   {q.solution_image_url && <Figure src={q.solution_image_url} alt="Solution" onZoom={setImageModal} />}
                   {!aiFollowup && !aiFollowupLoading && (
                     <Button variant="secondary" onClick={handleFollowup} className="h-8 rounded-control px-3">
@@ -759,9 +683,8 @@ function SimilarQuestionsPanel({
             <h2 className="text-heading font-semibold tracking-[-0.02em] text-foreground">
               Similar questions
             </h2>
-            <Tag tone="wrong">Limit reached</Tag>
+            <Tag tone="neutral">Rookie Pass</Tag>
           </div>
-          <Tag tone="neutral">{FREE_DAILY_ATTEMPTS_LIMIT}/{FREE_DAILY_ATTEMPTS_LIMIT} free questions used</Tag>
         </div>
 
         <Card className="hover:shadow-none p-card">
@@ -775,20 +698,16 @@ function SimilarQuestionsPanel({
                   Similar Questions Locked
                 </h3>
                 <p className="mt-1 text-body-sm text-muted-foreground max-w-lg">
-                  Practice questions with similar concepts from this chapter to solidify your preparation. Upgrade to Rookie Pass for unlimited similar questions.
+                  Your 5-day free trial has ended. Upgrade to Rookie Pass to unlock vector-matched similar questions for every PYQ.
                 </p>
               </div>
             </div>
             <Button
-              onClick={onUnlock || onOpenPassModal}
+              onClick={onOpenPassModal || onUnlock}
               disabled={checkoutLoading}
               className="h-10 shrink-0 w-full sm:w-auto rounded-control px-4 font-semibold text-body-sm shadow-sm"
             >
-              {checkoutLoading ? (
-                <><Loader2 className="size-4 animate-spin" /> Opening checkout…</>
-              ) : (
-                <>Unlock with Pass <ArrowRight className="size-4" /></>
-              )}
+              <>Unlock with Rookie Pass <ArrowRight className="size-4" /></>
             </Button>
           </div>
         </Card>
@@ -880,15 +799,17 @@ export default function QuestionViewerClient() {
   // Pick the right Supabase table based on exam
   const DB_TABLE = examName === 'JEE Advanced' ? DB_TABLE_ADV : DB_TABLE_MAIN
 
-  // ── Rookie Pass guard for JEE Advanced ────────────────────────────────────
+  // ── Freemium Tier (Paid / 5-Day Trial / Free) ────────────────────────────
+  const { hasFullAccess, isTrial, isFree, refresh: refreshTier } = useUserTier()
+
+  // ── Rookie Pass / Trial guard for JEE Advanced ────────────────────────────
   useEffect(() => {
     if (examName !== 'JEE Advanced') return
     let active = true
     const verify = async () => {
       try {
-        const { checkUserPaidDirectFromDB } = await import('../../lib/rookiePass')
-        const ok = await checkUserPaidDirectFromDB()
-        if (active && !ok) router.replace('/explore')
+        const tierInfo = await fetchUserTier(true)
+        if (active && !tierInfo.hasFullAccess) router.replace('/explore')
       } catch {
         if (active) router.replace('/explore')
       }
@@ -896,9 +817,11 @@ export default function QuestionViewerClient() {
     verify()
     const handleUpdate = () => { verify() }
     window.addEventListener('rookiePassUpdated', handleUpdate)
+    window.addEventListener('rookieTierUpdated', handleUpdate)
     return () => {
       active = false
       window.removeEventListener('rookiePassUpdated', handleUpdate)
+      window.removeEventListener('rookieTierUpdated', handleUpdate)
     }
   }, [examName, router])
 
@@ -940,18 +863,12 @@ export default function QuestionViewerClient() {
   // Admin-selected hard-limit users cannot view or solve beyond 3 questions/day across all features.
   const [hasPass, setHasPass] = useState<boolean | null>(null) // null = checking directly from DB
   const [isCurrentRestricted, setIsCurrentRestricted] = useState(false)
-  const { hardLimitEnabled, usedCount: dailyUsedCount, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
-  const lastHardBlockedQidRef = useRef<string | null>(null)
+  const { usedCount: dailyUsedCount, refreshHardLimit } = useHardLimitStatus(hasPass)
 
-  const openHardLimitModal = useCallback((action: string, qid?: string | null) => {
+  const openHardLimitModal = useCallback((_action: string, _qid?: string | null) => {
     if (isPhoneGateOpen()) return
-    track('hard_limit_blocked', {
-      feature: isDaily ? 'daily_practice' : 'question_viewer',
-      question_id: qid ?? undefined,
-      metadata: { action, daily_used: dailyUsedCount },
-    })
     setShowPassModal(true)
-  }, [isDaily, dailyUsedCount])
+  }, [])
 
   // On successful purchase: re-check pass status and unfreeze the current locked solution
   const handlePassSuccess = useCallback(async () => {
@@ -984,27 +901,13 @@ export default function QuestionViewerClient() {
   // opening checkout directly. For hard-limit users, always show the Rookie Pass modal.
   const handleOpenPassModalForLimit = useCallback(() => {
     if (isPhoneGateOpen()) return
-    if (hardLimitEnabled) {
-      setShowPassModal(true)
-      return
-    }
-    if (!hasPassModalShownToday(userId)) {
-      markPassModalShownToday(userId)
-      setShowPassModal(true)
-    }
-  }, [userId, hardLimitEnabled])
+    setShowPassModal(true)
+  }, [])
 
   const handleOpenPassModalAfterLimit = useCallback(() => {
     if (isPhoneGateOpen()) return
-    if (hardLimitEnabled) {
-      setShowPassModal(true)
-      return
-    }
-    if (!hasPassModalShownToday(userId)) {
-      markPassModalShownToday(userId)
-      setShowPassModal(true)
-    }
-  }, [userId, hardLimitEnabled])
+    setShowPassModal(true)
+  }, [])
 
   useEffect(() => {
     if (!userId) return
@@ -1035,14 +938,13 @@ export default function QuestionViewerClient() {
 
   const ensurePassFresh = useCallback(async (): Promise<boolean> => {
     try {
-      const { checkUserPaidDirectFromDB } = await import('../../lib/rookiePass')
-      const paid = await checkUserPaidDirectFromDB(userId ?? undefined)
-      setHasPass(paid)
-      return paid
+      const tierInfo = await fetchUserTier(true)
+      setHasPass(tierInfo.isPaid)
+      return tierInfo.hasFullAccess
     } catch {
       return false
     }
-  }, [userId])
+  }, [])
 
   const timerRef          = useRef<number | null>(null)
   const scrollRef         = useRef<HTMLDivElement | null>(null)
@@ -1141,10 +1043,6 @@ export default function QuestionViewerClient() {
   }, [isDaily, userId])
 
   const loadNextDailySet = async () => {
-    if (isHardLimitReached(hasPass)) {
-      openHardLimitModal('daily_next_set')
-      return
-    }
     setLoadingNextSet(true)
     try {
       const { data: { user } } = await supabase.auth.getUser()
@@ -1202,6 +1100,7 @@ export default function QuestionViewerClient() {
 
         // If a specific question_id is in the URL, find its offset first
         let windowStart = Math.max(0, startIndex - Math.floor(PAGE_SIZE / 2))
+        let resolvedGlobalIndex = startIndex
 
         if (startQId) {
           // Find position of this question_id by fetching just IDs in order
@@ -1217,6 +1116,7 @@ export default function QuestionViewerClient() {
             const pos = idRows.findIndex((r: { question_id: string }) => r.question_id === startQId)
             if (pos >= 0) {
               windowStart = Math.max(0, pos - Math.floor(PAGE_SIZE / 2))
+              resolvedGlobalIndex = pos
               setGlobalIndex(pos)
             }
           }
@@ -1239,7 +1139,7 @@ export default function QuestionViewerClient() {
         setPageOffset(windowStart)
 
         // currentIndex within window
-        const localIdx = globalIndex - windowStart
+        const localIdx = resolvedGlobalIndex - windowStart
         setCurrentIndex(Math.max(0, Math.min(localIdx, data.length - 1)))
       } catch (e) {
         console.error('Fetch error:', e)
@@ -1343,14 +1243,24 @@ export default function QuestionViewerClient() {
     try { return sessionStorage.getItem(getAISolCacheKey(questionId, bId)) || null } catch { return null }
   }
 
-  // ── Restore session on navigation ─────────────────────────────────────────
+  // ── Restore session on navigation (only when question/session key changes) ──
+  const lastRestoredKeyRef = useRef<string | null>(null)
+  const questionsRef = useRef<Question[]>([])
+  questionsRef.current = questions
+
   useEffect(() => {
-    if (!questions.length) return
-    const q = questions[currentIndex]
+    const qList = questionsRef.current
+    if (!qList.length) return
+    const restoreKey = `${sessionKey}::${globalIndex}::${currentIndex}`
+    if (lastRestoredKeyRef.current === restoreKey) return
+    lastRestoredKeyRef.current = restoreKey
+
+    const q = qList[currentIndex]
     const prev = loadSession(globalIndex)
 
     // Reset state when navigating to a new question
     setAIFollowup(null)
+    setPendingOption(null)
 
     if (prev) {
       setSelectedOption(prev.selectedOption || null)
@@ -1362,36 +1272,30 @@ export default function QuestionViewerClient() {
       setSolutionBuddyId(prev.solutionBuddyId || buddyId)
       if (prev.integerAnswer !== undefined) setIntegerAnswer(prev.integerAnswer)
       setAIFollowup(prev.aiFollowup || null)
+      setIsCurrentRestricted(false)
 
-      const isRestrictedSession = !!prev.isRestricted && hasPass !== true
-      setIsCurrentRestricted(isRestrictedSession)
+      const savedBuddyId = prev.solutionBuddyId || buddyId
+      const cachedSol = prev.solution || (q ? loadAISolFromCache(q.question_id, savedBuddyId) : null)
 
-      if (isRestrictedSession) {
-        setSolution('')
-        setSolutionLoading(false)
+      if (cachedSol) {
+        setSolution(cachedSol); setSolutionLoading(false)
+      } else if (prev.solutionRequested && q) {
+        setSolution(''); setSolutionLoading(true)
+        generateAISolution(q, buddyId, AI_BUDDIES[buddyId] ?? AI_BUDDIES[DEFAULT_BUDDY_ID], q.correct_option || '').then(aiSol => {
+          setSolution(aiSol); setSolutionLoading(false)
+          saveSession({ solution: aiSol, solutionRequested: true, solutionBuddyId: savedBuddyId, isRestricted: false })
+        })
       } else {
-        const savedBuddyId = prev.solutionBuddyId || buddyId
-        const cachedSol = prev.solution || (q ? loadAISolFromCache(q.question_id, savedBuddyId) : null)
-
-        if (cachedSol) {
-          setSolution(cachedSol); setSolutionLoading(false)
-        } else if (prev.solutionRequested && q) {
-          setSolution(''); setSolutionLoading(true)
-          generateAISolution(q, buddyId, AI_BUDDIES[buddyId] ?? AI_BUDDIES[DEFAULT_BUDDY_ID], q.correct_option || '').then(aiSol => {
-            setSolution(aiSol); setSolutionLoading(false)
-            saveSession({ solution: aiSol, solutionRequested: true, solutionBuddyId: savedBuddyId, isRestricted: false })
-          })
-        } else {
-          setSolution('')
-        }
+        setSolution('')
       }
     } else {
       setSelectedOption(null); setIsCorrect(null); setMotivation('')
       setSolution(''); setAIFollowup(null); setSolutionRequested(false)
-      setIntegerAnswer(''); setAIFollowup(null); setSolutionRequested(false)
+      setIntegerAnswer(''); setResolvedCorrectOption(null)
       setIsCurrentRestricted(false)
     }
-  }, [currentIndex, questions, chapterTitle, globalIndex, hasPass])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentIndex, questions.length, sessionKey, globalIndex])
 
   // ── Bookmark sync ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -1492,6 +1396,9 @@ export default function QuestionViewerClient() {
         })
       }
 
+      // ── Active Day tracking (only counts when a question is actually attempted) ──
+      void recordTrialActiveDay()
+
       answeredThisSession.current.add(q.question_id)
     } catch {}
   }
@@ -1520,7 +1427,6 @@ export default function QuestionViewerClient() {
     confirmedAnswer: string   // ← always the resolved correct answer, never null
   ): Promise<string> => {
     try {
-      const col = activeBuddy.columnKey
       const cached = loadAISolFromCache(q.question_id, activeBuddyId)
       if (cached) return cached
 
@@ -1534,10 +1440,9 @@ export default function QuestionViewerClient() {
 
       if (sol) {
         saveAISolToCache(q.question_id, activeBuddyId, sol)
-        setQuestions(prev => prev.map((item, i) => i === currentIndex ? { ...item, [col]: sol } : item))
       }
-      return sol || questions[currentIndex]?.solution || ''
-    } catch { return questions[currentIndex]?.solution || '' }
+      return sol || q.solution || ''
+    } catch { return q.solution || '' }
   }
 
   // ── Post-answer bookkeeping (coins / streak / toast) ─────────────────────
@@ -1601,14 +1506,9 @@ export default function QuestionViewerClient() {
     if (selectedOption !== null || pendingOption !== null) return
     const q = questions[currentIndex]; if (!q) return
 
-    if (isHardLimitReached(hasPass, q.question_id)) {
-      openHardLimitModal('solve_attempt', q.question_id)
-      return
-    }
-
     if (examName === 'JEE Advanced') {
-      const isPaid = await ensurePassFresh()
-      if (!isPaid) {
+      const allowed = await ensurePassFresh()
+      if (!allowed) {
         router.replace('/explore')
         return
       }
@@ -1625,8 +1525,7 @@ export default function QuestionViewerClient() {
 
     setSolutionBuddyId(activeBuddyId)
 
-    const isUserPaid = hasPass === true
-    const quota = checkAndConsumeDailySolutionQuota(q.question_id, isUserPaid)
+    checkAndConsumeDailySolutionQuota(q.question_id, true)
     answeredThisSession.current.add(q.question_id)
 
     const normalize = (v: string | null): string => {
@@ -1634,37 +1533,7 @@ export default function QuestionViewerClient() {
       return v.replace(/option_?/gi, '').replace(/[^a-dA-D]/g, '').slice(0, 1).toLowerCase()
     }
 
-    if (quota.restricted) {
-      setIsCurrentRestricted(true)
-      setSolutionRequested(true)
-      setSolutionLoading(false)
-      setSolution('')
-
-      handleOpenPassModalForLimit()
-      addToast(`Daily limit reached (${FREE_DAILY_ATTEMPTS_LIMIT}/${FREE_DAILY_ATTEMPTS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`, 'warning', 3500)
-
-      answerPromise.then(ans => {
-        const correct = normalize(opt) === normalize(ans)
-        setIsCorrect(correct)
-        setSelectedOption(opt)
-        setResolvedCorrectOption(ans)
-        setPendingOption(null)
-        handlePostAnswerMeta(correct, timeSpent, q)
-
-        saveSession({
-          selectedOption: opt,
-          isCorrect: correct,
-          solution: '',
-          solutionRequested: true,
-          solutionBuddyId: activeBuddyId,
-          isRestricted: true,
-        })
-        setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150)
-      })
-      return
-    }
-
-    // Unrestricted attempt
+    // Unlimited AI solutions in QuestionViewer & Daily Practice across all tiers
     setIsCurrentRestricted(false)
     setSolutionRequested(true)
     setSolutionLoading(true)
@@ -1686,6 +1555,14 @@ export default function QuestionViewerClient() {
       setResolvedCorrectOption(ans)
       setPendingOption(null)
       handlePostAnswerMeta(correct, timeSpent, q)
+      saveSession({
+        selectedOption: opt,
+        isCorrect: correct,
+        solution: '',
+        solutionRequested: true,
+        solutionBuddyId: activeBuddyId,
+        isRestricted: false,
+      })
 
       solutionPromise.then(aiSol => {
         const reconciled = reconcileAnswerLine(aiSol, ans)
@@ -1700,12 +1577,6 @@ export default function QuestionViewerClient() {
           isRestricted: false,
         })
         setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150)
-
-        // If this was the user's 3rd question attempt, prompt with Rookie Pass modal
-        if (!isUserPaid && quota.justHitLimit) {
-          addToast(`🎉 You've completed your ${FREE_DAILY_ATTEMPTS_LIMIT} free questions for today!`, 'coin', 4000)
-          setTimeout(() => handleOpenPassModalAfterLimit(), 1500)
-        }
       })
     })
   }
@@ -1715,14 +1586,9 @@ export default function QuestionViewerClient() {
     if (isCorrect !== null) return
     const q = questions[currentIndex]; if (!q || !integerAnswer.trim()) return
 
-    if (isHardLimitReached(hasPass, q.question_id)) {
-      openHardLimitModal('integer_attempt', q.question_id)
-      return
-    }
-
     if (examName === 'JEE Advanced') {
-      const isPaid = await ensurePassFresh()
-      if (!isPaid) {
+      const allowed = await ensurePassFresh()
+      if (!allowed) {
         router.replace('/explore')
         return
       }
@@ -1738,40 +1604,10 @@ export default function QuestionViewerClient() {
 
     setSolutionBuddyId(activeBuddyId)
 
-    const isUserPaid = hasPass === true
-    const quota = checkAndConsumeDailySolutionQuota(q.question_id, isUserPaid)
+    checkAndConsumeDailySolutionQuota(q.question_id, true)
     answeredThisSession.current.add(q.question_id)
 
-    if (quota.restricted) {
-      setIsCurrentRestricted(true)
-      setSolutionRequested(true)
-      setSolutionLoading(false)
-      setSolution('')
-
-      handleOpenPassModalForLimit()
-      addToast(`Daily limit reached (${FREE_DAILY_ATTEMPTS_LIMIT}/${FREE_DAILY_ATTEMPTS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`, 'warning', 3500)
-
-      answerPromise.then(ans => {
-        const u = parseFloat(integerAnswer.trim()), c = parseFloat(ans || '')
-        const correct = !isNaN(u) && !isNaN(c) ? u === c : integerAnswer.trim() === (ans || '').trim()
-        setIsCorrect(correct)
-        setSelectedOption('INTEGER')
-        setResolvedCorrectOption(ans || q.correct_option || null)
-        handlePostAnswerMeta(correct, timeSpent, q)
-
-        saveSession({
-          selectedOption: 'INTEGER',
-          isCorrect: correct,
-          solution: '',
-          solutionRequested: true,
-          solutionBuddyId: activeBuddyId,
-          isRestricted: true,
-        })
-      })
-      return
-    }
-
-    // Unrestricted attempt
+    // Unlimited AI solutions in QuestionViewer & Daily Practice across all tiers
     setIsCurrentRestricted(false)
     setSolutionRequested(true)
     setSolutionLoading(true)
@@ -1792,6 +1628,15 @@ export default function QuestionViewerClient() {
       setSelectedOption('INTEGER')
       setResolvedCorrectOption(ans || q.correct_option || null)
       handlePostAnswerMeta(correct, timeSpent, q)
+      saveSession({
+        selectedOption: 'INTEGER',
+        isCorrect: correct,
+        integerAnswer,
+        solution: '',
+        solutionRequested: true,
+        solutionBuddyId: activeBuddyId,
+        isRestricted: false,
+      })
 
       solutionPromise.then(aiSol => {
         const reconciled = reconcileAnswerLine(aiSol, ans)
@@ -1800,17 +1645,12 @@ export default function QuestionViewerClient() {
         saveSession({
           selectedOption: 'INTEGER',
           isCorrect: correct,
+          integerAnswer,
           solution: reconciled,
           solutionRequested: true,
           solutionBuddyId: activeBuddyId,
           isRestricted: false,
         })
-
-        // If this was the user's 3rd question attempt, prompt with Rookie Pass modal
-        if (!isUserPaid && quota.justHitLimit) {
-          addToast(`🎉 You've completed your ${FREE_DAILY_ATTEMPTS_LIMIT} free questions for today!`, 'coin', 4000)
-          setTimeout(() => handleOpenPassModalAfterLimit(), 1500)
-        }
       })
     })
   }
@@ -1836,8 +1676,8 @@ export default function QuestionViewerClient() {
   // ── Navigation ────────────────────────────────────────────────────────────
   const goTo = async (delta: number) => {
     if (delta > 0 && examName === 'JEE Advanced') {
-      const isPaid = await ensurePassFresh()
-      if (!isPaid) {
+      const allowed = await ensurePassFresh()
+      if (!allowed) {
         router.replace('/explore')
         return
       }
@@ -1846,11 +1686,6 @@ export default function QuestionViewerClient() {
     const newGlobal = globalIndex + delta
     if (newLocal < 0 || newGlobal < 0) return
     if (newLocal >= questions.length && newGlobal >= totalCount) return
-    const targetQ = questions[newLocal]
-    if (delta > 0 && isHardLimitReached(hasPass, targetQ?.question_id)) {
-      openHardLimitModal('next_question', targetQ?.question_id)
-      return
-    }
     setCurrentIndex(newLocal)
     setGlobalIndex(newGlobal)
     setTimer(0); setSelectedOption(null); setPendingOption(null); setIsCorrect(null)
@@ -1861,14 +1696,6 @@ export default function QuestionViewerClient() {
   }
 
   const Q = questions[currentIndex]
-  const isCurrentQHardBlocked = Boolean(Q && isHardLimitReached(hasPass, Q.question_id))
-
-  useEffect(() => {
-    if (!loading && Q && isCurrentQHardBlocked && lastHardBlockedQidRef.current !== Q.question_id) {
-      lastHardBlockedQidRef.current = Q.question_id
-      openHardLimitModal('view_question', Q.question_id)
-    }
-  }, [loading, Q, isCurrentQHardBlocked, openHardLimitModal])
 
   // ── Loading screen ────────────────────────────────────────────────────────
   if (loading) {
@@ -1920,19 +1747,18 @@ export default function QuestionViewerClient() {
         }}
       />
 
-      {/* ── Pass modal — shown once automatically when the 3-question limit
-           is hit, or on every attempt for admin-selected hard-limit users. ── */}
+      {/* ── Pass modal for Similar Questions / JEE Advanced after 5-day trial ends ── */}
       <RookiePassModal
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
         isDark={isDark}
         addToast={addToast}
-        feature={isDaily ? 'daily_practice' : 'question_viewer'}
-        triggerSource={isHardBlocked ? 'hard_limit' : 'daily_limit'}
-        hardLimitBlocked={isHardBlocked}
-        title={isHardBlocked ? undefined : `Daily free limit reached (${FREE_DAILY_ATTEMPTS_LIMIT}/${FREE_DAILY_ATTEMPTS_LIMIT})`}
-        description={isHardBlocked ? undefined : `You've used your ${FREE_DAILY_ATTEMPTS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations, hover-to-understand any equation, and full JEE Advanced access.`}
+        feature={isDaily ? 'daily_practice' : 'similar'}
+        triggerSource="similar_gate"
+        title="Unlock Similar Questions with Rookie Pass"
+        description="Your 5-day free trial has ended. Upgrade to Rookie Pass for unlimited vector-matched Similar Questions, Custom & Mock Tests, and Forgetting Curve Revision."
         onSuccess={() => {
+          void refreshTier(true)
           void refreshHardLimit()
           void handlePassSuccess()
         }}
@@ -1995,11 +1821,6 @@ export default function QuestionViewerClient() {
       <main className="mx-auto w-full max-w-focus px-4 pt-8">
         {!Q ? (
           <EmptyState icon={Layers} title="No questions here yet" sub="No questions available for this chapter." />
-        ) : isCurrentQHardBlocked ? (
-          <HardLimitGateCard
-            featureName={isDaily ? 'Daily Practice' : 'Question Viewer'}
-            onUnlock={() => openHardLimitModal('unlock_card', Q.question_id)}
-          />
         ) : (
           <motion.div key={`${chapterTitle}-${globalIndex}`} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }}>
 
@@ -2148,19 +1969,9 @@ export default function QuestionViewerClient() {
                             <SolutionLines widths={[100, 88, 94, 72, 83, 90, 65]} />
                           ) : (
                             <>
-                              <SolutionWithEquationHints
-                                solution={solution}
-                                isDark={isDark}
-                                apiBase={API_BASE}
-                                buddyId={solutionBuddyId}
-                                buddyName={solutionBuddy.name}
-                                buddySystemPrompt={solutionBuddy.systemPrompt}
-                                questionText={Q?.question_text ?? ''}
-                                feature={isDaily ? 'daily_practice' : 'question_viewer'}
-                                questionId={Q?.question_id}
-                                subject={subject}
-                                chapter={chapterTitle}
-                              />
+                              <div className="whitespace-pre-wrap rounded-control bg-muted p-4 text-body leading-relaxed text-foreground sm:p-5">
+                                {renderLatex(solution, isDark)}
+                              </div>
                               {Q?.solution_image_url && (
                                 <Figure src={Q.solution_image_url} alt="Solution illustration" onZoom={setImageModal} className="mt-3" />
                               )}
@@ -2201,15 +2012,11 @@ export default function QuestionViewerClient() {
                           isDark={isDark}
                           addToast={addToast}
                           dbTable={DB_TABLE}
-                          hasPass={hasPass === true}
-                          isRestricted={isCurrentRestricted || isDailySolutionRestricted(hasPass)}
-                          onOpenPassModal={handleOpenPassModalForLimit}
+                          hasPass={hasFullAccess}
+                          isRestricted={!hasFullAccess}
+                          onOpenPassModal={() => setShowPassModal(true)}
                           onUnlock={openCheckout}
                           loading={checkoutLoading}
-                          onQuotaJustHitLimit={() => {
-                            addToast(`🎉 You've completed your ${FREE_DAILY_ATTEMPTS_LIMIT} free questions for today!`, 'coin', 4000)
-                            setTimeout(() => handleOpenPassModalAfterLimit(), 1500)
-                          }}
                         />
                       </motion.div>
                     )}

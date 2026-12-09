@@ -2,26 +2,29 @@
  * Dynamic Rookie Pass Pricing & Sales
  * -----------------------------------
  * Resolves pricing dynamically per user:
- * 1. Active custom sale in public.user_custom_sales (set by admin in rookie-dash)
- * 2. 24-hour welcome sale (₹999) for new users who signed up < 24 hours ago
- * 3. Standard annual price: ₹1,999 / year once the 24-hour countdown ends
+ * 1. Active custom sale in public.user_custom_sales / app_metadata (set by admin in rookie-dash)
+ * 2. Standard annual price: ₹299 / year
  */
 
 import * as React from 'react';
 import { supabase } from '@/public/src/utils/supabase';
 
-export const BASE_PASS_PRICE = 1999;
-export const WELCOME_PASS_PRICE = 999;
+export const BASE_PASS_PRICE = 299;
+export const WELCOME_PASS_PRICE = 299;
 export const WELCOME_SALE_DURATION_MS = 24 * 3600 * 1000;
 
 export const sale = {
   name: 'Rookie Pass',
   currency: '₹',
-  original: 1999,
-  price: 1999,
+  original: 299,
+  price: 299,
   per: 'year',
   endsAt: '2026-11-17T23:59:59+05:30',
-  perks: ['Every JEE Main & Advanced PYQ', 'Unlimited AI solutions', 'Unlimited custom tests'],
+  perks: [
+    '5-day full trial, then unlimited PYQs & AI solutions',
+    'Vector-matched Similar Questions & Forgetting Curve Revision',
+    'Unlimited PYQ Mock Shifts, Custom Tests & JEE Advanced',
+  ],
 };
 
 export const saleMoney = (n: number) => `${sale.currency}${n.toLocaleString('en-IN')}`;
@@ -42,36 +45,13 @@ export interface UserSaleConfig {
   perks: string[];
 }
 
-export function computeLocalUserSale(userCreatedAt?: string | null): UserSaleConfig {
+export function computeLocalUserSale(_userCreatedAt?: string | null): UserSaleConfig {
   const original = BASE_PASS_PRICE;
   const currency = '₹';
   const per = 'year';
   const perks = sale.perks;
 
-  if (userCreatedAt) {
-    const signupMs = new Date(userCreatedAt).getTime();
-    if (!Number.isNaN(signupMs)) {
-      const welcomeEndMs = signupMs + WELCOME_SALE_DURATION_MS;
-      if (Date.now() < welcomeEndMs) {
-        const discountPct = Math.round((1 - WELCOME_PASS_PRICE / BASE_PASS_PRICE) * 100);
-        return {
-          price: WELCOME_PASS_PRICE,
-          original,
-          currency,
-          per,
-          isSaleLive: true,
-          endsAt: new Date(welcomeEndMs).toISOString(),
-          saleType: 'welcome',
-          discountPct,
-          label: `Welcome Offer (${discountPct}% OFF)`,
-          perMonth: Math.round(WELCOME_PASS_PRICE / 12),
-          perks,
-        };
-      }
-    }
-  }
-
-  // Standard annual base price: ₹1,999
+  // Standard annual base price: ₹299
   return {
     price: BASE_PASS_PRICE,
     original,

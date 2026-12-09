@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { resolveUserTierServer } from '@/lib/tierServer'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://rzcizwacjexolkjjczbt.supabase.co',
@@ -38,46 +39,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid table' }, { status: 400 })
     }
 
-    // Verify entitlement for paid shifts & hard-limit check for free shift
-    const FREE_SHIFT = 'JEE Main 2024 (Online) 9th April Evening Shift'
-    const { data: ent } = await supabaseAdmin
-      .from('entitlements')
-      .select('access_until')
-      .eq('user_id', userId)
-      .gt('access_until', new Date().toISOString())
-      .limit(1)
-      .maybeSingle()
-
-    if (examShift !== FREE_SHIFT && !ent) {
+    // Mock tests require Paid Rookie Pass OR an active 5-day Trial.
+    // Free tier has mock tests locked completely.
+    const tierState = await resolveUserTierServer(supabaseAdmin, authUser)
+    if (!tierState.hasFullAccess) {
       return NextResponse.json(
-        { error: 'Rookie Pass required to take this mock test' },
+        { error: 'Rookie Pass required to take mock tests' },
         { status: 403 }
       )
-    }
-
-    if (!ent) {
-      const hardLimitMeta = (authUser.app_metadata as Record<string, unknown> | undefined)?.hard_limit as
-        | { enabled?: boolean; daily_limit?: number }
-        | undefined
-      if (hardLimitMeta?.enabled) {
-        const cap = Number(hardLimitMeta.daily_limit) || 3
-        const todayStart = new Date()
-        todayStart.setHours(0, 0, 0, 0)
-        const sinceISO = todayStart.toISOString()
-        const [aRes, uRes] = await Promise.all([
-          supabaseAdmin.from('attempts').select('question_id').eq('student_id', userId).gte('created_at', sinceISO),
-          supabaseAdmin.from('user_activity').select('question_id').eq('user_id', userId).gte('answered_at', sinceISO),
-        ])
-        const distinctQids = new Set<string>()
-        for (const r of aRes.data ?? []) if (r.question_id) distinctQids.add(String(r.question_id))
-        for (const r of uRes.data ?? []) if (r.question_id) distinctQids.add(String(r.question_id))
-        if (distinctQids.size >= cap) {
-          return NextResponse.json(
-            { error: 'HARD_LIMIT_REACHED' },
-            { status: 403 }
-          )
-        }
-      }
     }
 
     // Fetch all question_ids for this exam_shift, ordered

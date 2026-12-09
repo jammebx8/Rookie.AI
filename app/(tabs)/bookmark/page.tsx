@@ -7,7 +7,6 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Bookmark, BookmarkX, Check, ChevronDown, Loader2, Smile, X, ZoomIn } from 'lucide-react';
 import 'katex/dist/katex.min.css';
 import { renderContent } from '@/app/components/renderContent';
-import { SolutionWithEquationHints } from '@/app/components/SolutionWithEquationHints';
 import { clearWrongBadge } from '@/lib/adaptivePractice';
 import { AI_BUDDIES } from '@/app/QuestionViewer/QuestionViewerClient';
 import { Button } from '@/components/ui/button';
@@ -20,18 +19,14 @@ import { useBuyPass } from '@/components/rookie/sale';
 import RookiePassModal from '@/components/rookie/RookiePassModal';
 import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard';
 import {
-  FREE_DAILY_SOLUTIONS_LIMIT,
   syncDailyLimitFromDB,
   checkAndConsumeDailySolutionQuota,
-  isHardLimitReached,
-  useHardLimitStatus,
-  hasPassModalShownToday,
-  markPassModalShownToday,
 } from '@/lib/dailyLimit';
 import { getOrGenerateBuddySolution } from '@/lib/buddySolutions';
 import { track } from '@/lib/analytics';
 import { notify } from '@/components/rookie/toast';
 import { supabase } from '@/public/src/utils/supabase';
+import { updateStreak } from '@/public/src/utils/streakUtils';
 import { competeAudio } from '@/lib/competeAudio';
 import { cn } from '@/lib/utils';
 
@@ -228,22 +223,12 @@ function QuestionCard({
     !q.option_c_img &&
     !q.option_d_img;
 
-  // ── Handle option selection ───────────────────────────────────────────────
-  const handleOptionClick = async (option: string) => {
-    if (state.selectedOption !== null) return;
-    if (isHardLimitReached(hasPass, q.question_id)) {
-      track('hard_limit_blocked', { feature: 'bookmark', question_id: q.question_id, metadata: { action: 'solve_attempt' } });
-      onOpenPassModal();
-      return;
-    }
-
-    patch({ selectedOption: option });
-
-    // correct_option is always present in the DB
-    const isCorrect = optLetter(option) === optLetter(q.correct_option);
+  // ── Shared feedback + AI solution loader after answer ──────────────────────
+  const loadFeedbackAndSolution = async (isCorrect: boolean) => {
     if (isCorrect) competeAudio.playCorrect();
     else competeAudio.playWrong();
-    const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass);
+
+    checkAndConsumeDailySolutionQuota(q.question_id, true);
 
     recordSolvedQuestion(q.question_id, {
       correct: isCorrect,
@@ -252,15 +237,7 @@ function QuestionCard({
       subject: q.subjectName || 'Bookmarks',
       imageKey: q.imageKey || 'bookmark',
     });
-
-    if (quota.restricted) {
-      setIsRestricted(true);
-      patch({ isCorrect, motivationLoading: false, solutionLoading: false, solutionRequested: true, solution: '' });
-      notify.error(`Daily limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`);
-      onOpenPassModal();
-      setTimeout(() => solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
-      return;
-    }
+    void updateStreak();
 
     setIsRestricted(false);
     patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
@@ -273,7 +250,6 @@ function QuestionCard({
       metadata: { buddy_id: buddyId, buddy_name: buddy.name },
     });
 
-    // Motivation in buddy persona
     try {
       const msg = isCorrect
         ? `You are ${buddy.name}. Give a short, energetic 1-sentence praise to a student who got this JEE question right in Hinglish.`
@@ -290,7 +266,6 @@ function QuestionCard({
       });
     }
 
-    // AI solution — reads/writes Supabase cache via shared helper
     try {
       const { solution: aiSolution } = await getOrGenerateBuddySolution({
         question: q,
@@ -301,11 +276,6 @@ function QuestionCard({
       patch({ solution: aiSolution || q.solution, solutionLoading: false, hasTyped: false });
     } catch {
       patch({ solution: q.solution, solutionLoading: false, hasTyped: false });
-    }
-
-    if (!hasPass && quota.justHitLimit) {
-      notify.coin(`🎉 You've completed your ${FREE_DAILY_SOLUTIONS_LIMIT} free questions for today!`);
-      setTimeout(() => onOpenPassModal(), 1500);
     }
 
     setTimeout(
@@ -314,16 +284,18 @@ function QuestionCard({
     );
   };
 
+  // ── Handle option selection ───────────────────────────────────────────────
+  const handleOptionClick = async (option: string) => {
+    if (state.selectedOption !== null) return;
+    patch({ selectedOption: option });
+    const isCorrect = optLetter(option) === optLetter(q.correct_option);
+    await loadFeedbackAndSolution(isCorrect);
+  };
+
   // ── Handle integer submit ─────────────────────────────────────────────────
   const handleIntegerSubmit = async () => {
     if (state.isCorrect !== null) return;
     if (!state.integerAnswer.trim()) return;
-    if (isHardLimitReached(hasPass, q.question_id)) {
-      track('hard_limit_blocked', { feature: 'bookmark', question_id: q.question_id, metadata: { action: 'integer_attempt' } });
-      onOpenPassModal();
-      return;
-    }
-
     patch({ selectedOption: 'INTEGER' });
 
     const correctAnswer = q.correct_option;
@@ -331,78 +303,7 @@ function QuestionCard({
     const c = parseFloat(correctAnswer || '');
     const isCorrect =
       !isNaN(u) && !isNaN(c) ? u === c : state.integerAnswer.trim() === (correctAnswer || '').trim();
-    if (isCorrect) competeAudio.playCorrect();
-    else competeAudio.playWrong();
-
-    const quota = checkAndConsumeDailySolutionQuota(q.question_id, hasPass);
-
-    recordSolvedQuestion(q.question_id, {
-      correct: isCorrect,
-      timeSec: 0,
-      chapter: q.chapterTitle || 'Bookmarks',
-      subject: q.subjectName || 'Bookmarks',
-      imageKey: q.imageKey || 'bookmark',
-    });
-
-    if (quota.restricted) {
-      setIsRestricted(true);
-      patch({ isCorrect, motivationLoading: false, solutionLoading: false, solutionRequested: true, solution: '' });
-      notify.error(`Daily limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`);
-      onOpenPassModal();
-      setTimeout(() => solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 200);
-      return;
-    }
-
-    setIsRestricted(false);
-    patch({ isCorrect, motivationLoading: true, solutionLoading: true, solutionRequested: true });
-
-    track('solution_viewed', {
-      feature: 'bookmark',
-      question_id: q.question_id,
-      subject: q.subjectName || undefined,
-      chapter: q.chapterTitle || undefined,
-      metadata: { buddy_id: buddyId, buddy_name: buddy.name },
-    });
-
-    // Motivation in buddy persona
-    try {
-      const msg = isCorrect
-        ? `You are ${buddy.name}. Give a short, energetic 1-sentence praise to a student who got this JEE question right in Hinglish.`
-        : `You are ${buddy.name}. Give a calm, caring 1-sentence encouragement to a student who got this JEE question wrong in Hinglish.`;
-      const res = await axios.post(`${API_BASE}/motivation`, { message: msg });
-      const text =
-        res.data.choices?.[0]?.message?.content ??
-        (isCorrect ? 'Sahi jawab! Keep it up!' : 'Tension mat lo, is solution se seekho!');
-      patch({ motivation: text, motivationLoading: false });
-    } catch {
-      patch({
-        motivation: isCorrect ? 'Sahi jawab! Badhiya!' : 'Tension mat lo, seekho aur aage badho!',
-        motivationLoading: false,
-      });
-    }
-
-    // AI solution — reads/writes Supabase cache via shared helper
-    try {
-      const { solution: aiSolution } = await getOrGenerateBuddySolution({
-        question: q,
-        buddyId,
-        buddy,
-        confirmedAnswer: q.correct_option,
-      });
-      patch({ solution: aiSolution || q.solution, solutionLoading: false, hasTyped: false });
-    } catch {
-      patch({ solution: q.solution, solutionLoading: false, hasTyped: false });
-    }
-
-    if (!hasPass && quota.justHitLimit) {
-      notify.coin(`🎉 You've completed your ${FREE_DAILY_SOLUTIONS_LIMIT} free questions for today!`);
-      setTimeout(() => onOpenPassModal(), 1500);
-    }
-
-    setTimeout(
-      () => solutionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
-      350,
-    );
+    await loadFeedbackAndSolution(isCorrect);
   };
 
   // ── Simpler Explanation ───────────────────────────────────────────────────
@@ -623,20 +524,9 @@ function QuestionCard({
                             <span className="text-body-sm text-muted-foreground">Generating solution…</span>
                           </div>
                         ) : (
-                          <SolutionWithEquationHints
-                            solution={state.hasTyped ? state.solution : typedSolution}
-                            isDark={isDark}
-                            apiBase={API_BASE}
-                            buddyId={buddyId}
-                            buddyName={buddy.name}
-                            buddySystemPrompt={buddy.systemPrompt}
-                            questionText={q.question_text}
-                            feature="bookmark"
-                            questionId={q.question_id}
-                            subject={q.subjectName}
-                            chapter={q.chapterTitle}
-                            className="whitespace-pre-wrap text-body-sm leading-relaxed text-foreground/90"
-                          />
+                          <div className="whitespace-pre-wrap text-body-sm leading-relaxed text-foreground/90">
+                            {renderContent(state.hasTyped ? state.solution : typedSolution, isDark)}
+                          </div>
                         )}
 
                         {/* AI Followup */}
@@ -701,18 +591,10 @@ export default function BookmarkPage() {
   };
 
   const { buy: openCheckout, loading: checkoutLoading } = useBuyPass(handlePassSuccess);
-  const { hardLimitEnabled, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass);
 
   const openPassModalOnce = () => {
     if (isPhoneGateOpen()) return;
-    if (hardLimitEnabled) {
-      setShowPassModal(true);
-      return;
-    }
-    if (!hasPassModalShownToday(userId)) {
-      markPassModalShownToday(userId);
-      setShowPassModal(true);
-    }
+    setShowPassModal(true);
   };
 
   useEffect(() => {
@@ -843,12 +725,8 @@ export default function BookmarkPage() {
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
         feature="bookmark"
-        triggerSource={isHardBlocked ? 'hard_limit' : 'daily_limit'}
-        hardLimitBlocked={isHardBlocked}
-        title={isHardBlocked ? undefined : `Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
-        description={isHardBlocked ? undefined : `You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations across bookmarks, practice, and PYQs.`}
+        triggerSource="bookmark_upsell"
         onSuccess={() => {
-          void refreshHardLimit();
           void handlePassSuccess();
         }}
       />

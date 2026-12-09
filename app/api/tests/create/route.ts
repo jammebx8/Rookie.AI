@@ -5,6 +5,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import type { CreateTestPayload, CreateTestResponse, TestConfig } from '../../../../features/tests/types'
+import { resolveUserTierServer } from '@/lib/tierServer'
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://rzcizwacjexolkjjczbt.supabase.co',
@@ -13,22 +14,23 @@ const supabaseAdmin = createClient(
 )
 
 // ─── Auth helper ──────────────────────────────────────────────────────────────
-async function getUserId(req: NextRequest): Promise<string | null> {
+async function getUserFromReq(req: NextRequest) {
   const authHeader = req.headers.get('authorization') ?? ''
   const token      = authHeader.replace('Bearer ', '').trim()
   if (!token) return null
   const { data: { user } } = await supabaseAdmin.auth.getUser(token)
-  return user?.id ?? null
+  return user ?? null
 }
 
 // ─── Handler ──────────────────────────────────────────────────────────────────
 export async function POST(req: NextRequest) {
   try {
     // ── Auth ──────────────────────────────────────────────────────────────────
-    const userId = await getUserId(req)
-    if (!userId) {
+    const authUser = await getUserFromReq(req)
+    if (!authUser) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     }
+    const userId = authUser.id
 
     // ── Parse body ────────────────────────────────────────────────────────────
     const body = (await req.json()) as CreateTestPayload
@@ -39,16 +41,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Incomplete config' }, { status: 400 })
     }
 
-    // Custom tests are a paid feature — an active Rookie Pass is required.
-    const { data: ent } = await supabaseAdmin
-      .from('entitlements')
-      .select('access_until')
-      .eq('user_id', userId)
-      .gt('access_until', new Date().toISOString())
-      .limit(1)
-      .maybeSingle()
-
-    if (!ent) {
+    // Custom tests require Paid Rookie Pass OR an active 5-day Trial.
+    const tierState = await resolveUserTierServer(supabaseAdmin, authUser)
+    if (!tierState.hasFullAccess) {
       return NextResponse.json(
         { error: 'Rookie Pass required to create custom tests.' },
         { status: 403 }

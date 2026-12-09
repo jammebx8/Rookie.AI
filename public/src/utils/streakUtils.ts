@@ -205,6 +205,8 @@ export async function updateStreak() {
       ? existing.streak_days
       : [];
 
+  const previousStreak = calculateCurrentStreak(previousDays);
+
   // Already counted today.
   // Still repair/recalculate the streak values.
   if (previousDays.includes(todayKey)) {
@@ -228,7 +230,7 @@ export async function updateStreak() {
 
     window.dispatchEvent(
       new CustomEvent('streakUpdated', {
-        detail: fixed,
+        detail: { ...fixed, changed: false, previousStreak },
       })
     );
 
@@ -240,6 +242,9 @@ export async function updateStreak() {
 
   // Calculate EVERYTHING from the days.
   const updated = buildStreakData(newDays);
+  const streakChanged =
+    updated.current_streak >= 1 &&
+    updated.current_streak !== previousStreak;
 
   // ── Save to Supabase ──
   await supabase
@@ -259,9 +264,26 @@ export async function updateStreak() {
   // ── Save locally ──
   saveStreakToLocal(updated);
 
+  // Only emit changed=true once per user per day to avoid duplicate modals from concurrent saves
+  let shouldNotifyChange = streakChanged;
+  if (shouldNotifyChange && typeof window !== 'undefined') {
+    try {
+      const shownKey = `rookie_streak_modal_shown_${userId}_${todayKey}`;
+      if (localStorage.getItem(shownKey) === '1') {
+        shouldNotifyChange = false;
+      } else {
+        localStorage.setItem(shownKey, '1');
+      }
+    } catch {}
+  }
+
   window.dispatchEvent(
     new CustomEvent('streakUpdated', {
-      detail: updated,
+      detail: {
+        ...updated,
+        changed: shouldNotifyChange,
+        previousStreak,
+      },
     })
   );
 }

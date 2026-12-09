@@ -12,8 +12,7 @@ import {
 import { supabase } from '../../public/src/utils/supabase'
 import 'katex/dist/katex.min.css'
 import { renderContent } from '../components/renderContent'
-import { SolutionWithEquationHints } from '../components/SolutionWithEquationHints'
-import { updateStreak, readStreakFromLocal } from '../../public/src/utils/streakUtils'
+import { updateStreak } from '../../public/src/utils/streakUtils'
 import { AI_BUDDIES, type Question } from '../QuestionViewer/QuestionViewerClient'
 import { getWeakTopics, abilityLabel, updateAbilityVector, type WeakChapter } from '../../lib/recommendation'
 import { track, startSolutionTimer, trackSessionStart, trackSessionEnd } from '../../lib/analytics'
@@ -24,7 +23,6 @@ import {
   computeXP,
   addXP,
   readXP,
-  checkStreakGate,
   autoBookmarkWrong,
   loadSurvey,
   type XPState,
@@ -39,20 +37,16 @@ import { useConfetti } from '@/components/rookie/stage'
 import { useBuyPass } from '@/components/rookie/sale'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard'
-import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard'
 import { competeAudio } from '@/lib/competeAudio'
 import {
-  FREE_DAILY_SOLUTIONS_LIMIT,
   syncDailyLimitFromDB,
   checkAndConsumeDailySolutionQuota,
-  isHardLimitReached,
   useHardLimitStatus,
-  hasPassModalShownToday,
-  markPassModalShownToday,
 } from '../../lib/dailyLimit'
+import { recordTrialActiveDay } from '../../lib/userTier'
 import { getOrGenerateBuddySolution } from '../../lib/buddySolutions'
 import {
-  BuddySelectorModal, DifficultyTag, ImageModal, LevelUpBadge, SessionSummary, Spinner, StreakModal,
+  BuddySelectorModal, DifficultyTag, ImageModal, LevelUpBadge, SessionSummary, Spinner,
   type SessionResult,
 } from './_parts'
 
@@ -130,8 +124,6 @@ export default function PracticeClient() {
 
   // gamification
   const [xpState, setXpState]               = useState(() => readXP())
-  const [showStreakModal, setShowStreakModal] = useState(false)
-  const [streakCount, setStreakCount]        = useState(0)
   const [showLevelUp, setShowLevelUp]        = useState(false)
   const [levelUpLevel, setLevelUpLevel]      = useState(1)
   const [lastReward, setLastReward]          = useState<{ coins: number; xp: number } | null>(null)  // display-only
@@ -224,30 +216,7 @@ export default function PracticeClient() {
     }
   }, [userId])
 
-  const { hardLimitEnabled, usedCount: dailyUsedCount, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
-  const lastHardBlockedQidRef = useRef<string | null>(null)
-
-  const openHardLimitModal = useCallback((action: string, qid?: string | null) => {
-    if (isPhoneGateOpen()) return
-    track('hard_limit_blocked', {
-      feature: 'practice',
-      question_id: qid ?? undefined,
-      metadata: { action, daily_used: dailyUsedCount },
-    })
-    setShowPassModal(true)
-  }, [dailyUsedCount])
-
-  const openPassModalOnce = useCallback(() => {
-    if (isPhoneGateOpen()) return
-    if (hardLimitEnabled) {
-      setShowPassModal(true)
-      return
-    }
-    if (!hasPassModalShownToday(userId)) {
-      markPassModalShownToday(userId)
-      setShowPassModal(true)
-    }
-  }, [userId, hardLimitEnabled])
+  const { refreshHardLimit } = useHardLimitStatus(hasPass)
 
   // ── Fetch recommended question ────────────────────────────────────────────
   // Uses adaptive difficulty system from lib/adaptivePractice.ts.
@@ -417,6 +386,7 @@ export default function PracticeClient() {
         time_taken_sec: timeSec,
       })
       notifyAttemptRecorded()
+      void recordTrialActiveDay()
 
       // ── Update the embedding-based ability vector (fire-and-forget) ──────
       // This is what drives the recommendation algorithm for future sessions.
@@ -467,20 +437,11 @@ export default function PracticeClient() {
     addToast(xpMsg, correct ? 'coin' : 'error', 3000)
     if (correct && coins > 0) updateCoins(coins)
 
-    // ── Streak (fires updateStreak, dispatches 'streakUpdated') ──────────
+    // ── Streak (fires updateStreak, dispatches 'streakUpdated' -> GlobalStreakModal) ──
     await updateStreak()
 
-    // ── Shared 3/day quota check + daily count + streak gate ──────────────
-    const isUserPaid = hasPass === true
-    const quota = checkAndConsumeDailySolutionQuota(q.question_id, isUserPaid)
-    const todayCount = quota.usedCount
-
-    // Show streak modal the first time the student crosses 3 questions today
-    if (checkStreakGate(todayCount)) {
-      const sd = readStreakFromLocal()
-      setStreakCount(sd.current)
-      setShowStreakModal(true)
-    }
+    // ── Daily goal counter (unlimited AI solutions in Adaptive Practice) ──
+    checkAndConsumeDailySolutionQuota(q.question_id, true)
 
     // ── Auto-bookmark wrong answers ───────────────────────────────────────
     if (!correct) autoBookmarkWrong(q)
@@ -539,42 +500,29 @@ export default function PracticeClient() {
     setSolutionBuddyId(activeBuddy)
     setSolutionRequested(true)
 
-    if (quota.restricted) {
-      setIsCurrentRestricted(true)
+    setIsCurrentRestricted(false)
+    setSolutionLoading(true)
+
+    // ── Track solution view + buddy usage ───────────────────────────────
+    track('solution_viewed', {
+      feature:     'practice',
+      question_id: q.question_id,
+      subject:     q.subject ?? undefined,
+      chapter:     q.chapter ?? undefined,
+      metadata:    { buddy_id: activeBuddy, buddy_name: activeBuddyObj.name },
+    })
+
+    generateAISolution(q, activeBuddy, confirmedAnswer).then(aiSol => {
+      setSolution(aiSol)
       setSolutionLoading(false)
-      setSolution('')
-      openPassModalOnce()
-      addToast(`Daily limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT}). Upgrade to Rookie Pass for unlimited solutions!`, 'error', 3500)
-    } else {
-      setIsCurrentRestricted(false)
-      setSolutionLoading(true)
-
-      // ── Track solution view + buddy usage ───────────────────────────────
-      track('solution_viewed', {
-        feature:     'practice',
-        question_id: q.question_id,
-        subject:     q.subject ?? undefined,
-        chapter:     q.chapter ?? undefined,
-        metadata:    { buddy_id: activeBuddy, buddy_name: activeBuddyObj.name },
+      setHistory(prev => {
+        if (prev.length === 0) return prev
+        const updated = [...prev]
+        updated[updated.length - 1] = { ...updated[updated.length - 1], solution: aiSol }
+        return updated
       })
-
-      generateAISolution(q, activeBuddy, confirmedAnswer).then(aiSol => {
-        setSolution(aiSol)
-        setSolutionLoading(false)
-        setHistory(prev => {
-          if (prev.length === 0) return prev
-          const updated = [...prev]
-          updated[updated.length - 1] = { ...updated[updated.length - 1], solution: aiSol }
-          return updated
-        })
-        setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150)
-
-        if (!isUserPaid && quota.justHitLimit) {
-          addToast(`🎉 You've completed your ${FREE_DAILY_SOLUTIONS_LIMIT} free questions for today!`, 'coin', 4000)
-          setTimeout(() => openPassModalOnce(), 1500)
-        }
-      })
-    }
+      setTimeout(() => scrollRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 150)
+    })
 
     if (nextQuestion) {
       const beyondExcludes = [...newExcludes, nextQuestion.question_id]
@@ -613,11 +561,6 @@ export default function PracticeClient() {
   const advanceToNext = async () => {
     // If reviewing a past question, "Next" returns to live question first
     if (isReviewing) { setHistoryIndex(-1); return }
-
-    if (isHardLimitReached(hasPass, nextQuestion?.question_id)) {
-      openHardLimitModal('next_question', nextQuestion?.question_id)
-      return
-    }
 
     // After 10 questions offer a summary (but let user continue)
     if (sessionCount > 0 && sessionCount % 10 === 0) {
@@ -673,10 +616,6 @@ export default function PracticeClient() {
   //   4. handlePostAnswer → solution generation starts.
   const handleOptionClick = async (opt: string) => {
     if (selectedOption !== null || pendingOption !== null || !question) return
-    if (isHardLimitReached(hasPass, question.question_id)) {
-      openHardLimitModal('solve_attempt', question.question_id)
-      return
-    }
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
     setPendingOption(opt)
     // correct_option is always present in the DB
@@ -694,10 +633,6 @@ export default function PracticeClient() {
   // ── Integer submit ─────────────────────────────────────────────────────────
   const handleIntegerSubmit = async () => {
     if (isCorrect !== null || !question || !integerAnswer.trim()) return
-    if (isHardLimitReached(hasPass, question.question_id)) {
-      openHardLimitModal('integer_attempt', question.question_id)
-      return
-    }
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
     // correct_option is always present in the DB
     const ans = question.correct_option
@@ -748,14 +683,6 @@ export default function PracticeClient() {
   const parseShift = (s: string | null) => s?.split('_').join(' ') ?? null
 
   const Q = question
-  const isCurrentQHardBlocked = Boolean(!isReviewing && Q && isHardLimitReached(hasPass, Q.question_id))
-
-  useEffect(() => {
-    if (!loadingQ && Q && isCurrentQHardBlocked && lastHardBlockedQidRef.current !== Q.question_id) {
-      lastHardBlockedQidRef.current = Q.question_id
-      openHardLimitModal('view_question', Q.question_id)
-    }
-  }, [loadingQ, Q, isCurrentQHardBlocked, openHardLimitModal])
 
   // ── Loading ────────────────────────────────────────────────────────────────
   if (loadingQ && !question) {
@@ -838,9 +765,6 @@ export default function PracticeClient() {
       {/* Image modal */}
       <ImageModal src={imageModal} onClose={() => setImageModal(null)} />
 
-      {/* Streak modal */}
-      <StreakModal open={showStreakModal} streak={streakCount} onShow={burst} onClose={() => setShowStreakModal(false)} />
-
       {/* Level-up badge */}
       <div className="pointer-events-none fixed top-20 left-1/2 z-[60] -translate-x-1/2">
         <AnimatePresence>
@@ -864,17 +788,14 @@ export default function PracticeClient() {
         }}
       />
 
-      {/* Rookie Pass modal (3/day limit) */}
+      {/* Rookie Pass modal */}
       <RookiePassModal
         isOpen={showPassModal}
         onClose={() => setShowPassModal(false)}
         isDark={isDark}
         addToast={addToast}
         feature="practice"
-        triggerSource={isHardBlocked ? 'hard_limit' : 'daily_limit'}
-        hardLimitBlocked={isHardBlocked}
-        title={isHardBlocked ? undefined : `Daily free limit reached (${FREE_DAILY_SOLUTIONS_LIMIT}/${FREE_DAILY_SOLUTIONS_LIMIT})`}
-        description={isHardBlocked ? undefined : `You've used your ${FREE_DAILY_SOLUTIONS_LIMIT} free AI solutions for today. Get Rookie Pass for unlimited explanations, adaptive practice solutions, and full JEE Advanced access.`}
+        triggerSource="practice_modal"
         onSuccess={() => {
           void refreshHardLimit()
           void handlePassSuccess()
@@ -946,12 +867,6 @@ export default function PracticeClient() {
             exit={{ opacity: 0, x: isReviewing ? 14 : -14 }}
             className="space-y-4"
           >
-            {isCurrentQHardBlocked ? (
-              <HardLimitGateCard
-                featureName="Adaptive Practice"
-                onUnlock={() => openHardLimitModal('unlock_card', question.question_id)}
-              />
-            ) : (
             <>
             {/* ── Question card ───────────────────────────────────────────── */}
             <Card className="sm:p-8">
@@ -1087,19 +1002,12 @@ export default function PracticeClient() {
                         <>
                           <div className="space-y-2">
                             {solutionSteps(solutionText).map((step, i) => (
-                              <SolutionWithEquationHints
+                              <div
                                 key={i}
-                                solution={step}
-                                isDark={isDark}
-                                apiBase={API_BASE}
-                                buddyId={shownBuddyId}
-                                buddyName={AI_BUDDIES[shownBuddyId]?.name ?? solutionBuddy.name}
-                                buddySystemPrompt={AI_BUDDIES[shownBuddyId]?.systemPrompt ?? solutionBuddy.systemPrompt}
-                                questionText={(displayQ ?? Q)?.question_text ?? ''}
-                                feature="practice"
-                                questionId={(displayQ ?? Q)?.question_id}
                                 className="rounded-control bg-muted px-4 py-3 text-body leading-relaxed whitespace-pre-wrap text-foreground"
-                              />
+                              >
+                                {renderLatex(step, isDark)}
+                              </div>
                             ))}
                           </div>
                           {(displayQ ?? Q)!.solution_image_url && (
@@ -1148,7 +1056,6 @@ export default function PracticeClient() {
               </>
             )}
             </>
-            )}
           </motion.div>
         </AnimatePresence>
       </main>

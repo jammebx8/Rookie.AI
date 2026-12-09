@@ -111,7 +111,7 @@ export function getCachedHardLimitStatus(): HardLimitState {
 }
 
 export function isHardLimitActive(): boolean {
-  return Boolean(readHardLimitCache().hardLimitEnabled)
+  return false
 }
 
 /**
@@ -139,89 +139,16 @@ let _hardLimitInFlight: Promise<HardLimitState> | null = null
  * Fetches whether the currently logged-in user is in the admin-selected
  * 3-question/day hard-limit cohort, and merges server-side today usage.
  */
-export async function syncHardLimitStatus(force = false): Promise<HardLimitState> {
-  const cached = readHardLimitCache()
-  if (!force && cached.fetchedAt > 0 && Date.now() - cached.fetchedAt < HARD_LIMIT_TTL_MS) {
-    return cached
+export async function syncHardLimitStatus(_force = false): Promise<HardLimitState> {
+  const empty: HardLimitState = {
+    hardLimitEnabled: false,
+    dailyLimit: FREE_DAILY_SOLUTIONS_LIMIT,
+    enabledAt: null,
+    fetchedAt: Date.now(),
+    userId: null,
   }
-  if (_hardLimitInFlight && !force) return _hardLimitInFlight
-
-  _hardLimitInFlight = (async () => {
-    try {
-      const { data: { session } } = await supabase.auth.getSession()
-      if (!session?.access_token) {
-        const empty: HardLimitState = {
-          hardLimitEnabled: false,
-          dailyLimit: FREE_DAILY_SOLUTIONS_LIMIT,
-          enabledAt: null,
-          fetchedAt: Date.now(),
-          userId: null,
-        }
-        writeHardLimitCache(empty)
-        return empty
-      }
-
-      const res = await fetch('/api/user/hard-limit', {
-        headers: { Authorization: `Bearer ${session.access_token}` },
-        cache: 'no-store',
-      })
-      if (!res.ok) return cached
-
-      const json = (await res.json()) as {
-        hardLimitEnabled?: boolean
-        dailyLimit?: number
-        enabledAt?: string | null
-        usedTodayCount?: number
-        usedQids?: string[]
-      }
-
-      const nextState: HardLimitState = {
-        hardLimitEnabled: Boolean(json.hardLimitEnabled),
-        dailyLimit: Number(json.dailyLimit) || FREE_DAILY_SOLUTIONS_LIMIT,
-        enabledAt: json.enabledAt ?? null,
-        fetchedAt: Date.now(),
-        userId: session.user.id,
-      }
-
-      const prev = readHardLimitCache()
-      writeHardLimitCache(nextState)
-
-      // Merge server usedQids / usedTodayCount into today's local tracking
-      const localQids = getStoredUnlockedQids()
-      const localCount = getStoredTodayAttempts()
-      const serverQids = Array.isArray(json.usedQids) ? json.usedQids : []
-      const merged = Array.from(new Set([...localQids, ...serverQids]))
-      const limitCap = nextState.dailyLimit
-      const cappedUnlocked =
-        localQids.length > 0
-          ? Array.from(new Set([...localQids, ...serverQids.slice(0, limitCap)])).slice(
-              0,
-              Math.max(localQids.length, limitCap)
-            )
-          : merged.slice(0, limitCap)
-      const highestCount = Math.max(localCount, Number(json.usedTodayCount) || 0, serverQids.length, cappedUnlocked.length)
-
-      if (highestCount > localCount || cappedUnlocked.length > localQids.length) {
-        writeStringArray(getSolvedQidsKey(), cappedUnlocked)
-        if (typeof window !== 'undefined') {
-          localStorage.setItem(getTodayAttemptsKey(), String(highestCount))
-        }
-        broadcastLimitUpdate(highestCount, cappedUnlocked)
-      }
-
-      if (prev.hardLimitEnabled !== nextState.hardLimitEnabled || prev.dailyLimit !== nextState.dailyLimit) {
-        broadcastHardLimitUpdate(nextState)
-      }
-
-      return nextState
-    } catch {
-      return cached
-    } finally {
-      _hardLimitInFlight = null
-    }
-  })()
-
-  return _hardLimitInFlight
+  writeHardLimitCache(empty)
+  return empty
 }
 
 /**
@@ -333,12 +260,13 @@ export async function syncDailyLimitFromDB(userId: string): Promise<{ count: num
 }
 
 /**
- * Checks whether a free user is restricted for a given question_id, and if allowed,
- * consumes 1 slot of today's shared 3-question allowance (idempotent per question_id).
+ * Records today's solved question_id for daily goal tracking.
+ * Under the new freemium policy, AI solutions in QuestionViewer / Daily Practice /
+ * Adaptive Practice / Bookmarks are unlimited for all users (no 3-question cap).
  */
 export function checkAndConsumeDailySolutionQuota(
   questionId: string,
-  hasPass: boolean
+  _hasPass: boolean
 ): {
   restricted: boolean
   isNewConsume: boolean
@@ -347,47 +275,11 @@ export function checkAndConsumeDailySolutionQuota(
 } {
   const unlockedQids = getStoredUnlockedQids()
   const storedCount = getStoredTodayAttempts()
-  const limit = readHardLimitCache().dailyLimit || FREE_DAILY_SOLUTIONS_LIMIT
+  const alreadyIn = Boolean(questionId && unlockedQids.includes(questionId))
+  const nextQids = alreadyIn || !questionId ? unlockedQids : [...unlockedQids, questionId]
+  const nextCount = alreadyIn ? Math.max(storedCount, nextQids.length) : Math.max(storedCount + 1, nextQids.length)
 
-  if (hasPass) {
-    const alreadyIn = unlockedQids.includes(questionId)
-    const nextQids = alreadyIn || !questionId ? unlockedQids : [...unlockedQids, questionId]
-    const nextCount = alreadyIn ? storedCount : storedCount + 1
-    if (!alreadyIn && typeof window !== 'undefined') {
-      writeStringArray(getSolvedQidsKey(), nextQids)
-      localStorage.setItem(getTodayAttemptsKey(), String(nextCount))
-      localStorage.setItem('questionsWeek', String((parseInt(localStorage.getItem('questionsWeek') || '0', 10) + 1)))
-      localStorage.setItem('questionsMonth', String((parseInt(localStorage.getItem('questionsMonth') || '0', 10) + 1)))
-      broadcastLimitUpdate(nextCount, nextQids)
-    }
-    return { restricted: false, isNewConsume: !alreadyIn, usedCount: nextCount, justHitLimit: false }
-  }
-
-  // Already unlocked this exact question today → allow without double-charging
-  if (questionId && unlockedQids.includes(questionId)) {
-    return {
-      restricted: false,
-      isNewConsume: false,
-      usedCount: Math.max(storedCount, unlockedQids.length),
-      justHitLimit: false,
-    }
-  }
-
-  const effectiveUsed = Math.max(storedCount, unlockedQids.length)
-  if (effectiveUsed >= limit) {
-    return {
-      restricted: true,
-      isNewConsume: false,
-      usedCount: effectiveUsed,
-      justHitLimit: false,
-    }
-  }
-
-  // Consume 1 slot
-  const nextQids = questionId ? [...unlockedQids, questionId] : unlockedQids
-  const nextCount = Math.max(effectiveUsed + 1, nextQids.length)
-
-  if (typeof window !== 'undefined') {
+  if (!alreadyIn && typeof window !== 'undefined') {
     writeStringArray(getSolvedQidsKey(), nextQids)
     localStorage.setItem(getTodayAttemptsKey(), String(nextCount))
     localStorage.setItem('questionsWeek', String((parseInt(localStorage.getItem('questionsWeek') || '0', 10) + 1)))
@@ -395,101 +287,50 @@ export function checkAndConsumeDailySolutionQuota(
     broadcastLimitUpdate(nextCount, nextQids)
   }
 
-  return {
-    restricted: false,
-    isNewConsume: true,
-    usedCount: nextCount,
-    justHitLimit: nextCount === limit,
-  }
+  return { restricted: false, isNewConsume: !alreadyIn, usedCount: nextCount, justHitLimit: false }
 }
 
 /**
- * Pure read check: whether a user is currently at or over the free daily limit.
+ * Pure read check: always false now that AI solutions in QuestionViewer are unlimited.
  */
-export function isDailySolutionRestricted(hasPass: boolean | null, questionId?: string): boolean {
-  if (hasPass === true) return false
-  const unlocked = getStoredUnlockedQids()
-  if (questionId && unlocked.includes(questionId)) return false
-  const limit = readHardLimitCache().dailyLimit || FREE_DAILY_SOLUTIONS_LIMIT
-  const effectiveUsed = Math.max(getStoredTodayAttempts(), unlocked.length)
-  return effectiveUsed >= limit
+export function isDailySolutionRestricted(_hasPass: boolean | null, _questionId?: string): boolean {
+  return false
 }
 
 /**
- * Returns true ONLY if the user is in the admin-selected Hard Limit group,
- * does NOT have an active Rookie Pass, and has already reached their daily cap
- * (and, if `questionId` is provided, that question wasn't one of today's unlocked 3).
+ * Hard-limit 3 Q/day cap is retired under the new 5-active-day trial + free tier model.
  */
-export function isHardLimitReached(hasPass: boolean | null, questionId?: string): boolean {
-  if (hasPass === true) return false
-  const hl = readHardLimitCache()
-  if (!hl.hardLimitEnabled) return false
-  const unlocked = getStoredUnlockedQids()
-  if (questionId && unlocked.includes(questionId)) return false
-  const effectiveUsed = Math.max(getStoredTodayAttempts(), unlocked.length)
-  return effectiveUsed >= (hl.dailyLimit || FREE_DAILY_SOLUTIONS_LIMIT)
+export function isHardLimitReached(_hasPass: boolean | null, _questionId?: string): boolean {
+  return false
 }
 
 /**
- * React hook that keeps hard-limit status and daily used count synced across tabs/focus.
+ * React hook that keeps daily used count synced across tabs/focus.
  */
-export function useHardLimitStatus(hasPass: boolean | null = null) {
-  const [hlState, setHlState] = React.useState<HardLimitState>(() => readHardLimitCache())
+export function useHardLimitStatus(_hasPass: boolean | null = null) {
   const [usedCount, setUsedCount] = React.useState<number>(() => getStoredTodayAttempts())
   const [unlockedQids, setUnlockedQids] = React.useState<string[]>(() => getStoredUnlockedQids())
 
   React.useEffect(() => {
     let mounted = true
-
-    const refresh = async (force = false) => {
-      const next = await syncHardLimitStatus(force)
-      if (!mounted) return
-      setHlState(next)
-      setUsedCount(getStoredTodayAttempts())
-      setUnlockedQids(getStoredUnlockedQids())
-    }
-
-    void refresh(true)
-
     const unsubDaily = subscribeDailyLimitUpdates((cnt, qids) => {
       if (!mounted) return
       setUsedCount(cnt)
       setUnlockedQids(qids)
     })
-
-    const onHardLimit = (e: Event) => {
-      if (!mounted) return
-      const detail = (e as CustomEvent<HardLimitState>).detail
-      setHlState(detail ?? readHardLimitCache())
-    }
-
-    const onFocus = () => {
-      void refresh(true)
-    }
-
-    window.addEventListener(HARD_LIMIT_EVENT, onHardLimit)
-    window.addEventListener('focus', onFocus)
-
     return () => {
       mounted = false
       unsubDaily()
-      window.removeEventListener(HARD_LIMIT_EVENT, onHardLimit)
-      window.removeEventListener('focus', onFocus)
     }
   }, [])
 
-  const isHardBlocked =
-    hasPass !== true &&
-    hlState.hardLimitEnabled &&
-    Math.max(usedCount, unlockedQids.length) >= (hlState.dailyLimit || FREE_DAILY_SOLUTIONS_LIMIT)
-
   return {
-    hardLimitEnabled: hlState.hardLimitEnabled,
-    dailyLimit: hlState.dailyLimit || FREE_DAILY_SOLUTIONS_LIMIT,
-    enabledAt: hlState.enabledAt,
+    hardLimitEnabled: false,
+    dailyLimit: FREE_DAILY_SOLUTIONS_LIMIT,
+    enabledAt: null,
     usedCount: Math.max(usedCount, unlockedQids.length),
     unlockedQids,
-    isHardBlocked,
+    isHardBlocked: false,
     refreshHardLimit: () => syncHardLimitStatus(true),
   }
 }

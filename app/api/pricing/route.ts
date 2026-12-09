@@ -30,10 +30,9 @@ export async function GET(req: NextRequest) {
     }
 
     const now = new Date();
-    const basePrice = 1999;
-    const welcomePrice = 999;
+    const basePrice = 299;
 
-    // 1. If user is logged in, check for active custom sale, then 24h welcome sale
+    // 1. If user is logged in, check for active custom sale
     if (user) {
       // Check app_metadata
       const appMetaSale = user.app_metadata?.custom_sale;
@@ -89,27 +88,7 @@ export async function GET(req: NextRequest) {
         // user_custom_sales table might not be created yet
       }
 
-      // 2. Check 24h welcome sale for new signups (< 24 hours ago)
-      if (user.created_at) {
-        const signupMs = new Date(user.created_at).getTime();
-        if (!Number.isNaN(signupMs)) {
-          const welcomeEndMs = signupMs + 24 * 3600 * 1000;
-          if (now.getTime() < welcomeEndMs) {
-            const discountPct = Math.round((1 - welcomePrice / basePrice) * 100);
-            return NextResponse.json({
-              basePrice,
-              price: welcomePrice,
-              isSaleLive: true,
-              endsAt: new Date(welcomeEndMs).toISOString(),
-              saleType: 'welcome',
-              discountPct,
-              label: `Welcome Offer (${discountPct}% OFF)`,
-            });
-          }
-        }
-      }
-
-      // 3. Past 24 hours and no custom sale -> Standard ₹1,999 Base Price
+      // 2. Standard ₹299 Base Price
       return NextResponse.json({
         basePrice,
         price: basePrice,
@@ -121,7 +100,7 @@ export async function GET(req: NextRequest) {
       });
     }
 
-    // Anonymous visitor: standard ₹1,999 annual price
+    // Anonymous visitor: standard ₹299 annual price
     return NextResponse.json({
       basePrice,
       price: basePrice,
@@ -135,8 +114,8 @@ export async function GET(req: NextRequest) {
     console.error('[pricing] error:', err);
     return NextResponse.json(
       {
-        basePrice: 1999,
-        price: 1999,
+        basePrice: 299,
+        price: 299,
         isSaleLive: false,
         endsAt: null,
         saleType: 'none',

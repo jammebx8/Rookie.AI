@@ -10,7 +10,6 @@ import { Define } from '@/components/rookie/define'
 import { useIsDark } from '@/components/rookie/theme'
 import { cn } from '@/lib/utils'
 import { renderContent } from '../../app/components/renderContent'
-import { SolutionWithEquationHints } from '../../app/components/SolutionWithEquationHints'
 import { AI_BUDDIES } from '../../app/QuestionViewer/QuestionViewerClient'
 import type { SubmitTestResponse, TestQuestionReview, AnswerMap } from './types'
 
@@ -306,19 +305,9 @@ function ReviewItem({ q, entry, index, isDark }: {
                       )}
                     </div>
                     {displaySol && (
-                      <SolutionWithEquationHints
-                        solution={displaySol}
-                        isDark={isDark}
-                        apiBase={API_BASE}
-                        buddyId={buddyId}
-                        buddyName={buddy.name}
-                        buddySystemPrompt={buddy.systemPrompt}
-                        questionText={q.question_text ?? ''}
-                        feature="custom_test"
-                        questionId={q.question_id}
-                        chapter={q.chapter ?? undefined}
-                        className="text-body-sm leading-relaxed text-muted-foreground"
-                      />
+                      <div className="whitespace-pre-wrap text-body-sm leading-relaxed text-muted-foreground">
+                        {renderContent(displaySol, isDark)}
+                      </div>
                     )}
                     {q.solution_image_url && (
                       <div className="mt-3 flex max-h-56 items-center justify-center overflow-hidden rounded-control bg-white p-2 ring-1 ring-border">

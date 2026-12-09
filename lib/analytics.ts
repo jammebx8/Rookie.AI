@@ -42,7 +42,9 @@ export type EventName =
   | 'test_abandoned'
   | 'daily_practice_started'
   | 'daily_practice_completed'
-  | 'equation_hint_used'
+  | 'revision_started'
+  | 'revision_completed'
+  | 'revision_question_answered'
   | 'compete_button_clicked'
   | 'compete_matchmaking_started'
   | 'compete_match_made'
@@ -65,6 +67,7 @@ export type Feature =
   | 'website'
   | 'landing'
   | 'compete'
+  | 'revision'
 
 export interface TrackPayload {
   question_id?:  string

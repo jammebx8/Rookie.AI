@@ -347,15 +347,15 @@ function ChapterPageContent() {
 
   const chapterList  = chaptersData[examName]?.[subjectName] ?? [];
 
-  // ── Rookie Pass Guard for JEE Advanced ────────────────────────────────────
+  // ── Rookie Pass / Trial Guard for JEE Advanced ─────────────────────────────
   React.useEffect(() => {
     if (examName !== 'JEE Advanced') return;
     let active = true;
     const verify = async () => {
       try {
-        const { checkUserPaidDirectFromDB } = await import('@/lib/rookiePass');
-        const ok = await checkUserPaidDirectFromDB();
-        if (active && !ok) router.replace('/explore');
+        const { fetchUserTier } = await import('@/lib/userTier');
+        const tier = await fetchUserTier(true);
+        if (active && !tier.hasFullAccess) router.replace('/explore');
       } catch {
         if (active) router.replace('/explore');
       }
@@ -363,9 +363,11 @@ function ChapterPageContent() {
     verify();
     const handleUpdate = () => { verify(); };
     window.addEventListener('rookiePassUpdated', handleUpdate);
+    window.addEventListener('rookieTierUpdated', handleUpdate);
     return () => {
       active = false;
       window.removeEventListener('rookiePassUpdated', handleUpdate);
+      window.removeEventListener('rookieTierUpdated', handleUpdate);
     };
   }, [examName, router]);
 
@@ -381,9 +383,9 @@ function ChapterPageContent() {
   const handleChapterPress = async (chapter: Chapter, index: number) => {
     if (examName === 'JEE Advanced') {
       try {
-        const { checkUserPaidDirectFromDB } = await import('@/lib/rookiePass');
-        const ok = await checkUserPaidDirectFromDB();
-        if (!ok) {
+        const { fetchUserTier } = await import('@/lib/userTier');
+        const tier = await fetchUserTier(true);
+        if (!tier.hasFullAccess) {
           router.replace('/explore');
           return;
         }

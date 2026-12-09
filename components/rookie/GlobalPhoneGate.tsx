@@ -6,6 +6,7 @@ import type { User } from '@supabase/supabase-js';
 import { supabase } from '@/public/src/utils/supabase';
 import { notify } from '@/components/rookie/toast';
 import { PhoneRequiredModal } from '@/components/rookie/PhoneRequiredModal';
+import { recordTrialActiveDay } from '@/lib/userTier';
 
 const ATTEMPT_EVENT = 'rookie:attempt-recorded';
 const PHONE_SAVED_EVENT = 'rookie:phone-saved';
@@ -89,6 +90,7 @@ export async function recordSolvedQuestion(
     if (!uid) return;
 
     addLocalSolvedId(uid, questionId);
+    void recordTrialActiveDay();
 
     const { error: attemptsErr } = await supabase.from('attempts').insert({
       student_id: uid,

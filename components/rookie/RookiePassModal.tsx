@@ -33,10 +33,10 @@ export interface RookiePassModalProps {
 }
 
 const HARD_LIMIT_PERKS = [
-  'Unlimited PYQs, Daily Practice & Recommendations',
+  'Vector-matched Similar Questions & Revision',
   'Full PYQ Mock Shifts & Custom Tests',
-  'Unlimited Compete 1v1 Battles',
-  'Unlimited AI Buddies & Equation Hints',
+  'Forgetting Curve & Spaced Repetition Queue',
+  'All JEE Advanced PYQs & AI Buddies',
 ] as const
 
 export default function RookiePassModal({
@@ -154,13 +154,11 @@ export default function RookiePassModal({
     }
   }
 
-  const resolvedTitle = isHardBlocked
-    ? (title ?? 'Continue without limits')
-    : (title ?? 'Level up with Rookie Pass')
+  const resolvedTitle = title ?? 'Unlock everything with Rookie Pass'
 
-  const resolvedDescription = isHardBlocked
-    ? (description ?? `Free practice pauses after ${_limit} questions a day. Unlock unlimited PYQs, mocks, recommendations & 1v1 battles.`)
-    : (description ?? 'Unlock unlimited full PYQ mock shifts, custom test wizard, and complete exam series.')
+  const resolvedDescription =
+    description ??
+    'Get full access to vector-matched Similar Questions, Forgetting Curve Revision, Custom Tests, all PYQ Mock Shifts, and JEE Advanced.'
 
   const displayPerks = isHardBlocked ? HARD_LIMIT_PERKS : pricing.perks
 

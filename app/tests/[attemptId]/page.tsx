@@ -15,15 +15,8 @@ import { useEngineStore }  from '../../../features/tests/useTestStore'
 import type { TestQuestion, AnswerMap, TestAttemptRow } from '../../../features/tests/types'
 import { track } from '../../../lib/analytics'
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate'
-import { checkUserPaidDirectFromDB } from '../../../lib/rookiePass'
-import {
-  checkAndConsumeDailySolutionQuota,
-  isHardLimitReached,
-  syncDailyLimitFromDB,
-  useHardLimitStatus,
-} from '../../../lib/dailyLimit'
-import RookiePassModal from '@/components/rookie/RookiePassModal'
-import { HardLimitGateCard } from '@/components/rookie/HardLimitGateCard'
+import { recordTrialActiveDay } from '../../../lib/userTier'
+import { updateStreak } from '../../../public/src/utils/streakUtils'
 import 'katex/dist/katex.min.css'
 
 // ─── Q_SELECT (no correct_option / solution — hidden until submit) ─────────────
@@ -55,9 +48,6 @@ export default function TestEnginePage() {
   const [error,     setError]     = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [token, setToken]         = useState<string | null>(null)
-  const [hasPass, setHasPass]     = useState<boolean | null>(null)
-  const [showPassModal, setShowPassModal] = useState(false)
-  const { hardLimitEnabled, isHardBlocked, refreshHardLimit } = useHardLimitStatus(hasPass)
 
   // ── Engine store ──────────────────────────────────────────────────────────────
   const {
@@ -81,10 +71,6 @@ export default function TestEnginePage() {
         const { data: { session } } = await supabase.auth.getSession()
         const tok = session?.access_token ?? null
         setToken(tok)
-        if (session?.user?.id) {
-          void syncDailyLimitFromDB(session.user.id)
-          void checkUserPaidDirectFromDB(session.user.id).then(setHasPass).catch(() => setHasPass(false))
-        }
 
         const { data: att, error: attErr } = await supabase
           .from('test_attempts')
@@ -213,16 +199,10 @@ export default function TestEnginePage() {
   const currentQid = questions[currentIndex]?.question_id
 
   const handleGoto = useCallback((index: number) => {
-    const targetQid = questions[index]?.question_id
-    if (isHardLimitReached(hasPass, targetQid)) {
-      track('hard_limit_blocked', { feature: testFeatureRef.current, test_id: attemptId, question_id: targetQid, metadata: { action: 'test_goto' } })
-      setShowPassModal(true)
-      return
-    }
     if (currentQid) { tickTime(currentQid); autosave(currentQid) }
     goTo(index)
     if (questions[index]) markVisited(questions[index].question_id)
-  }, [currentQid, tickTime, autosave, goTo, questions, markVisited, hasPass, attemptId])
+  }, [currentQid, tickTime, autosave, goTo, questions, markVisited])
 
   const handlePrev = useCallback(() => { if (currentIndex > 0) handleGoto(currentIndex - 1) }, [currentIndex, handleGoto])
   const handleNext = useCallback(() => { if (currentIndex < questions.length - 1) handleGoto(currentIndex + 1) }, [currentIndex, questions.length, handleGoto])
@@ -230,21 +210,10 @@ export default function TestEnginePage() {
   // ── Answer actions ────────────────────────────────────────────────────────────
   const handleSelect = useCallback((option: string) => {
     if (!currentQid) return
-    if (hardLimitEnabled && hasPass !== true) {
-      if (isHardLimitReached(hasPass, currentQid)) {
-        track('hard_limit_blocked', { feature: testFeatureRef.current, test_id: attemptId, question_id: currentQid, metadata: { action: 'test_answer' } })
-        setShowPassModal(true)
-        return
-      }
-      const quota = checkAndConsumeDailySolutionQuota(currentQid, false)
-      if (quota.restricted) {
-        track('hard_limit_blocked', { feature: testFeatureRef.current, test_id: attemptId, question_id: currentQid, metadata: { action: 'test_answer_quota' } })
-        setShowPassModal(true)
-        return
-      }
-    }
     selectOpt(currentQid, option)
     scheduleAutosave(currentQid)
+    void recordTrialActiveDay()
+    void updateStreak()
     // Track per-question answer so custom_test appears in the breakdown alongside
     // practice / question_viewer / similar / recommendation
     const q = questions[currentIndex]
@@ -258,7 +227,7 @@ export default function TestEnginePage() {
         metadata:    { option },
       })
     }
-  }, [currentQid, selectOpt, scheduleAutosave, questions, currentIndex, attemptId, hardLimitEnabled, hasPass])
+  }, [currentQid, selectOpt, scheduleAutosave, questions, currentIndex, attemptId])
 
   const handleClear = useCallback(() => {
     if (!currentQid) return
@@ -322,6 +291,8 @@ export default function TestEnginePage() {
       })
       if (!res.ok) throw new Error('Submit failed')
       notifyAttemptRecorded()
+      void recordTrialActiveDay()
+      void updateStreak()
       // Track test completed
       track('test_completed', {
         feature: testFeatureRef.current,
@@ -349,14 +320,6 @@ export default function TestEnginePage() {
   const currentQ = questions[currentIndex]
   const currentEntry = answers[currentQ?.question_id]
   const currentStatus = currentEntry?.q_status ?? 'not_visited'
-  const currentTestQHardBlocked = Boolean(currentQ && isHardLimitReached(hasPass, currentQ.question_id))
-
-  useEffect(() => {
-    if (!loading && currentTestQHardBlocked) {
-      track('hard_limit_blocked', { feature: testFeatureRef.current, test_id: attemptId, question_id: currentQ?.question_id, metadata: { action: 'test_view' } })
-      setShowPassModal(true)
-    }
-  }, [loading, currentTestQHardBlocked, attemptId, currentQ?.question_id])
 
   // ─── Loading / error states ───────────────────────────────────────────────────
   if (loading) {
@@ -406,17 +369,7 @@ export default function TestEnginePage() {
 
         {/* Question panel — manages its own internal scroll + fixed footer */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {currentTestQHardBlocked ? (
-            <div className="mx-auto w-full max-w-2xl p-6 my-auto">
-              <HardLimitGateCard
-                featureName={testFeatureRef.current === 'mock_test' ? 'PYQ Mock Tests' : 'Custom Tests'}
-                onUnlock={() => {
-                  track('hard_limit_blocked', { feature: testFeatureRef.current, test_id: attemptId, question_id: currentQ?.question_id, metadata: { action: 'test_unlock_card' } })
-                  setShowPassModal(true)
-                }}
-              />
-            </div>
-          ) : currentQ ? (
+          {currentQ ? (
             <QuestionPanel
               question={currentQ}
               index={currentIndex}
@@ -480,19 +433,6 @@ export default function TestEnginePage() {
         onConfirm={handleSubmitConfirm}
         onCancel={closeSubmit}
         stats={paletteStats}
-      />
-
-      <RookiePassModal
-        isOpen={showPassModal}
-        onClose={() => setShowPassModal(false)}
-        feature={testFeatureRef.current}
-        triggerSource={isHardBlocked ? 'hard_limit' : 'test_gate'}
-        hardLimitBlocked={isHardBlocked}
-        onSuccess={() => {
-          setHasPass(true)
-          void refreshHardLimit()
-          setShowPassModal(false)
-        }}
       />
     </div>
   )

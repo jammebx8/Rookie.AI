@@ -40,8 +40,8 @@ const EXAMS: ExamMeta[] = [
 const PASS_PRICE = sale.price;
 const PASS_PER_MONTH = salePerMonth;
 
-const PLAN_FREE = ['Daily free PYQs + AI solutions', '1 free full PYQ mock paper', 'Streaks, coins & leaderboard'];
-const PLAN_PASS = ['Every JEE Main & Advanced PYQ', 'Unlimited AI solutions', 'Unlimited custom & mock tests'];
+const PLAN_FREE = ['5-day full access trial (active days)', 'Unlimited Question Viewer & AI solutions', 'Daily Practice, Adaptive Practice & Compete'];
+const PLAN_PASS = ['Vector-matched Similar Questions & Revision', 'All PYQ Mock Shifts & Custom Tests', 'JEE Advanced PYQs & Forgetting Curve'];
 
 type Testimonial = { q: string; n: string; m: string; t: string; photo?: string | null };
 
@@ -638,7 +638,7 @@ export default function OnboardingPage() {
                 <span className="rk-eyebrow" data-tone="sky">Pricing</span>
                 <h2 className="rk-h2">Start free. <span>Go all in for ₹{PASS_PRICE.toLocaleString('en-IN')}.</span></h2>
               </div>
-              <p className="rk-lede" style={{ maxWidth: '34ch' }}>About ₹{PASS_PER_MONTH} a month — or ₹999/year in your first 24 hours on sign up.</p>
+              <p className="rk-lede" style={{ maxWidth: '34ch' }}>About ₹{PASS_PER_MONTH} a month — one payment of ₹{PASS_PRICE} for the whole year.</p>
             </div>
             <div className="rk-row rk-prices">
               <article className="rk-price" data-reveal>
