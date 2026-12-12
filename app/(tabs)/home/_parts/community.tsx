@@ -68,7 +68,29 @@ export function HomeFooter() {
         <Button variant="ghost" size="sm" className="rounded-control text-muted-foreground">Terms</Button>
       </nav>
     </footer>
-    <Meta className="mt-3 block px-1">© {new Date().getFullYear()} Rookie. All rights reserved.</Meta>
+<div className="mt-3 flex items-center justify-between px-1">
+  <a
+    href="https://www.instagram.com/dhruvpathak549/"
+    target="_blank"
+    rel="noopener noreferrer"
+    aria-label="Visit my Instagram profile"
+    className="group"
+  >
+    {/* eslint-disable-next-line @next/next/no-img-element */}
+    <img
+      src="/Elegant_Pathak_Signature_Flourish_bg_removed.png"
+      alt="Pathak"
+      className="h-12 w-auto opacity-60 dark:invert dark:opacity-40 transition duration-300 group-hover:opacity-100 group-hover:invert"
+      style={{
+        filter: undefined,
+      }}
+      draggable={false}
+    />
+  </a>
+
+ 
+</div>
+ <Meta>© {new Date().getFullYear()} Rookie. All rights reserved.</Meta>
     </>
   );
 }
