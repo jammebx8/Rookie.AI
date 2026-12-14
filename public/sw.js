@@ -83,3 +83,77 @@ self.addEventListener('fetch', (event) => {
     );
   }
 });
+
+// ── Web Push Notification Handler ────────────────────────────────────────────
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Rookie.AI',
+    body: 'Your daily practice is waiting. Solve 5 questions today and keep your preparation moving.',
+    url: '/home',
+    notificationId: null,
+    tag: 'rookie-daily-nudge',
+  };
+
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    }
+  } catch {
+    try {
+      if (event.data) {
+        payload.body = event.data.text() || payload.body;
+      }
+    } catch {}
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      tag: payload.tag || 'rookie-daily-nudge',
+      renotify: false,
+      data: {
+        url: payload.url || '/home',
+        notificationId: payload.notificationId || null,
+      },
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+
+  const data = (event.notification && event.notification.data) || {};
+  const baseUrl = data.url || '/home';
+  const notifId = data.notificationId;
+
+  let targetPath = baseUrl;
+  try {
+    const resolved = new URL(baseUrl, self.location.origin);
+    if (notifId) {
+      resolved.searchParams.set('notif_id', String(notifId));
+    }
+    targetPath = resolved.pathname + resolved.search + resolved.hash;
+  } catch {}
+
+  const fullTargetUrl = new URL(targetPath, self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          if ('navigate' in client) {
+            return client.navigate(fullTargetUrl).then((navigated) => (navigated || client).focus());
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(fullTargetUrl);
+      }
+      return undefined;
+    })
+  );
+});

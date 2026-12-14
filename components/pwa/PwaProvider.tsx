@@ -1,7 +1,9 @@
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Download, MonitorDown, Share, Smartphone, X } from 'lucide-react';
+import { track } from '@/lib/analytics';
+import { supabase } from '@/public/src/utils/supabase';
 
 interface BeforeInstallPromptEvent extends Event {
   readonly platforms: string[];
@@ -10,14 +12,22 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 type InstallPlatform = 'ios' | 'mac-safari' | 'android' | 'desktop';
+export type InstallSource = 'landing' | 'home' | 'other';
+export type PushPermissionState = NotificationPermission | 'unsupported';
+export type EnablePushResult = 'subscribed' | 'denied' | 'unsupported' | 'unauthenticated' | 'error';
 
 type PwaContextValue = {
   isInstalled: boolean;
   canPrompt: boolean;
   installing: boolean;
-  promptInstall: () => Promise<void>;
+  promptInstall: (source?: InstallSource) => Promise<void>;
   openHelp: () => void;
   closeHelp: () => void;
+  pushPermission: PushPermissionState;
+  isPushSubscribed: boolean;
+  pushLoading: boolean;
+  enablePushNotifications: () => Promise<EnablePushResult>;
+  disablePushNotifications: () => Promise<void>;
 };
 
 const PwaContext = createContext<PwaContextValue>({
@@ -27,6 +37,11 @@ const PwaContext = createContext<PwaContextValue>({
   promptInstall: async () => {},
   openHelp: () => {},
   closeHelp: () => {},
+  pushPermission: 'default',
+  isPushSubscribed: false,
+  pushLoading: false,
+  enablePushNotifications: async () => 'error',
+  disablePushNotifications: async () => {},
 });
 
 function detectPlatform(): InstallPlatform {
@@ -62,6 +77,31 @@ function readIsDarkMode(): boolean {
   }
 }
 
+function readSelectedBuddyId(): string {
+  if (typeof window === 'undefined') return '4';
+  try {
+    return (
+      localStorage.getItem('selectedBuddy') ||
+      localStorage.getItem('selectedBuddyId') ||
+      '4'
+    );
+  } catch {
+    return '4';
+  }
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
@@ -70,14 +110,88 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [platform, setPlatform] = useState<InstallPlatform>('desktop');
   const [modalDark, setModalDark] = useState(false);
 
+  const [pushPermission, setPushPermission] = useState<PushPermissionState>('default');
+  const [isPushSubscribed, setIsPushSubscribed] = useState(false);
+  const [pushLoading, setPushLoading] = useState(false);
+
+  const lastInstallSourceRef = useRef<InstallSource>('other');
+
   useEffect(() => {
-    setPlatform(detectPlatform());
-    setIsInstalled(checkStandalone());
+    const detectedPlatform = detectPlatform();
+    const standalone = checkStandalone();
+    setPlatform(detectedPlatform);
+    setIsInstalled(standalone);
+
+    // Track standalone PWA opens once per tab session
+    if (standalone) {
+      try {
+        if (!sessionStorage.getItem('_rookie_pwa_opened')) {
+          sessionStorage.setItem('_rookie_pwa_opened', '1');
+          void track('pwa_app_opened', {
+            feature: 'home',
+            metadata: { platform: detectedPlatform, is_pwa: true, display_mode: 'standalone' },
+          });
+        }
+      } catch {}
+    }
+
+    // Track push notification click attribution when opened with ?notif_id=...
+    try {
+      const url = new URL(window.location.href);
+      const notifId = url.searchParams.get('notif_id');
+      if (notifId) {
+        void fetch('/api/pwa/push/click', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ notificationId: notifId }),
+        }).catch(() => {});
+        url.searchParams.delete('notif_id');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    } catch {}
+
+    // Check push support & current subscription state
+    const pushSupported =
+      typeof window !== 'undefined' &&
+      'serviceWorker' in navigator &&
+      'PushManager' in window &&
+      'Notification' in window;
+
+    if (!pushSupported) {
+      setPushPermission('unsupported');
+    } else {
+      setPushPermission(Notification.permission);
+    }
 
     if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {
-        // Silent failure keeps app functional even if SW registration is blocked.
-      });
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/' })
+        .then(async (reg) => {
+          if (!pushSupported) return;
+          try {
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+              setIsPushSubscribed(true);
+              const { data: { session } } = await supabase.auth.getSession();
+              if (session?.access_token) {
+                void fetch('/api/pwa/push/subscribe', {
+                  method: 'PATCH',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${session.access_token}`,
+                  },
+                  body: JSON.stringify({
+                    buddyId: readSelectedBuddyId(),
+                    isStandalone: standalone,
+                  }),
+                }).catch(() => {});
+              }
+            }
+          } catch {}
+        })
+        .catch(() => {
+          // Silent failure keeps app functional even if SW registration is blocked.
+        });
     }
 
     const mq = window.matchMedia('(display-mode: standalone)');
@@ -93,6 +207,13 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       setDeferredPrompt(null);
       setIsInstalled(true);
       setHelpOpen(false);
+      void track('pwa_installed', {
+        feature: lastInstallSourceRef.current === 'landing' ? 'landing' : 'home',
+        metadata: {
+          source: lastInstallSourceRef.current,
+          platform: detectedPlatform,
+        },
+      });
     };
 
     window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
@@ -123,26 +244,138 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [helpOpen, closeHelp]);
 
-  const promptInstall = useCallback(async () => {
-    if (isInstalled) return;
-    if (!deferredPrompt) {
-      openHelp();
-      return;
-    }
-    try {
-      setInstalling(true);
-      await deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      setDeferredPrompt(null);
-      if (outcome === 'accepted') {
-        setIsInstalled(true);
+  const promptInstall = useCallback(
+    async (source: InstallSource = 'other') => {
+      if (isInstalled) return;
+      lastInstallSourceRef.current = source;
+
+      void track('pwa_install_clicked', {
+        feature: source === 'landing' ? 'landing' : 'home',
+        metadata: {
+          source,
+          can_prompt: Boolean(deferredPrompt),
+          platform,
+        },
+      });
+
+      if (!deferredPrompt) {
+        openHelp();
+        return;
       }
-    } catch {
-      openHelp();
-    } finally {
-      setInstalling(false);
+      try {
+        setInstalling(true);
+        await deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        setDeferredPrompt(null);
+        if (outcome === 'accepted') {
+          setIsInstalled(true);
+          void track('pwa_installed', {
+            feature: source === 'landing' ? 'landing' : 'home',
+            metadata: { source, platform },
+          });
+        }
+      } catch {
+        openHelp();
+      } finally {
+        setInstalling(false);
+      }
+    },
+    [deferredPrompt, isInstalled, openHelp, platform]
+  );
+
+  const enablePushNotifications = useCallback(async (): Promise<EnablePushResult> => {
+    if (
+      typeof window === 'undefined' ||
+      !('serviceWorker' in navigator) ||
+      !('PushManager' in window) ||
+      !('Notification' in window)
+    ) {
+      setPushPermission('unsupported');
+      return 'unsupported';
     }
-  }, [deferredPrompt, isInstalled, openHelp]);
+
+    const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+    if (!vapidPublicKey) return 'error';
+
+    setPushLoading(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (!session?.access_token) return 'unauthenticated';
+
+      const permission = await Notification.requestPermission();
+      setPushPermission(permission);
+      if (permission !== 'granted') {
+        void track('pwa_push_denied', { feature: 'home', metadata: { platform } });
+        return 'denied';
+      }
+
+      const registration = await navigator.serviceWorker.ready;
+      let subscription = await registration.pushManager.getSubscription();
+      if (!subscription) {
+        subscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+        });
+      }
+
+      const subJson = subscription.toJSON();
+      const res = await fetch('/api/pwa/push/subscribe', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({
+          subscription: subJson,
+          platform: platform === 'ios' || platform === 'android' ? platform : 'desktop',
+          isStandalone: checkStandalone(),
+          buddyId: readSelectedBuddyId(),
+          userAgent: navigator.userAgent,
+        }),
+      });
+
+      if (!res.ok) return 'error';
+
+      setIsPushSubscribed(true);
+      void track('pwa_push_subscribed', {
+        feature: 'home',
+        metadata: { platform, buddy_id: readSelectedBuddyId() },
+      });
+      return 'subscribed';
+    } catch {
+      return 'error';
+    } finally {
+      setPushLoading(false);
+    }
+  }, [platform]);
+
+  const disablePushNotifications = useCallback(async () => {
+    if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+    setPushLoading(true);
+    try {
+      const registration = await navigator.serviceWorker.ready;
+      const subscription = await registration.pushManager.getSubscription();
+      const endpoint = subscription?.endpoint;
+      if (subscription) {
+        await subscription.unsubscribe().catch(() => {});
+      }
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.access_token) {
+        await fetch('/api/pwa/push/subscribe', {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.access_token}`,
+          },
+          body: JSON.stringify({ endpoint }),
+        }).catch(() => {});
+      }
+      setIsPushSubscribed(false);
+      void track('pwa_push_unsubscribed', { feature: 'home', metadata: { platform } });
+    } finally {
+      setPushLoading(false);
+    }
+  }, [platform]);
 
   return (
     <PwaContext.Provider
@@ -153,6 +386,11 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
         promptInstall,
         openHelp,
         closeHelp,
+        pushPermission,
+        isPushSubscribed,
+        pushLoading,
+        enablePushNotifications,
+        disablePushNotifications,
       }}
     >
       {children}

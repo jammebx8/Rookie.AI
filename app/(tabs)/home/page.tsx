@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { ArrowRight, Download, Swords } from 'lucide-react';
+import { ArrowRight, Bell, BellRing, Download, Swords } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Meta, Page, PageHeader, Row, Section } from '@/components/rookie/ui';
 import { notify } from '@/components/rookie/toast';
@@ -42,7 +42,36 @@ export default function HomePage() {
   const [exam, setExam] = useState('');
   const [saving, setSaving] = useState(false);
   const [phoneGateOpen, setPhoneGateOpen] = useState(() => isPhoneGateOpen());
-  const { isInstalled, installing, promptInstall } = usePwaInstall();
+  const {
+    isInstalled,
+    installing,
+    promptInstall,
+    pushPermission,
+    isPushSubscribed,
+    pushLoading,
+    enablePushNotifications,
+    disablePushNotifications,
+  } = usePwaInstall();
+
+  const handleToggleReminders = async () => {
+    if (isPushSubscribed) {
+      await disablePushNotifications();
+      notify.info('Daily study reminders paused');
+      return;
+    }
+    const res = await enablePushNotifications();
+    if (res === 'subscribed') {
+      notify.success('Study reminders enabled — max 1 gentle nudge a day.');
+    } else if (res === 'denied') {
+      notify.error('Notifications are blocked in your browser settings.');
+    } else if (res === 'unsupported') {
+      notify.info('Push notifications are not supported on this browser.');
+    } else if (res === 'unauthenticated') {
+      notify.error('Please sign in first to enable reminders.');
+    } else {
+      notify.error('Could not enable reminders right now.');
+    }
+  };
 
   // Shared data for the header, metric row and resume card (logic moved from the old cards)
   const streakData = useStreak();
@@ -152,6 +181,21 @@ export default function HomePage() {
           sub={targetLine}
           action={
             <div className="flex flex-wrap items-center gap-2.5">
+              {pushPermission !== 'unsupported' && (
+                <Button
+                  type="button"
+                  variant={isPushSubscribed ? 'secondary' : 'outline'}
+                  size="lg"
+                  loading={pushLoading}
+                  iconStart={isPushSubscribed ? <BellRing /> : <Bell />}
+                  onClick={() => void handleToggleReminders()}
+                  className="h-11 rounded-control px-4"
+                  aria-label={isPushSubscribed ? 'Reminders enabled' : 'Enable daily reminders'}
+                  title={isPushSubscribed ? 'Daily reminders on (click to pause)' : 'Get max 1 daily study reminder'}
+                >
+                  {isPushSubscribed ? 'Reminders on' : 'Reminders'}
+                </Button>
+              )}
               {!isInstalled && (
                 <Button
                   type="button"
@@ -159,7 +203,7 @@ export default function HomePage() {
                   size="lg"
                   loading={installing}
                   iconStart={<Download />}
-                  onClick={promptInstall}
+                  onClick={() => void promptInstall('home')}
                   className="h-11 rounded-control px-4"
                   aria-label="Install Rookie.AI app"
                 >

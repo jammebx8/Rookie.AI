@@ -429,7 +429,7 @@ export default function OnboardingPage() {
               <button
                 type="button"
                 className="rk-btn rk-btn-ghost rk-btn-sm rk-install-btn"
-                onClick={promptInstall}
+                onClick={() => void promptInstall('landing')}
                 disabled={installing}
                 aria-label="Install Rookie.AI app"
                 title="Install Rookie.AI app"

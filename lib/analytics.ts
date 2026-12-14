@@ -52,6 +52,13 @@ export type EventName =
   | 'compete_question_answered'
   | 'compete_match_completed'
   | 'compete_rematch_clicked'
+  | 'pwa_install_clicked'
+  | 'pwa_installed'
+  | 'pwa_app_opened'
+  | 'pwa_push_subscribed'
+  | 'pwa_push_unsubscribed'
+  | 'pwa_push_denied'
+  | 'pwa_notification_clicked'
   // catch-all for future events
   | (string & Record<never, never>)
 
@@ -92,6 +99,18 @@ export function getDeviceType(): 'mobile' | 'desktop' {
     return 'mobile'
   }
   return 'desktop'
+}
+
+export function isPwaStandalone(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+    )
+  } catch {
+    return false
+  }
 }
 
 // ─── Session ID ───────────────────────────────────────────────────────────────
@@ -200,6 +219,7 @@ export function sendAnalyticsBeacon(events: BeaconEventInput[]): void {
     const { userId, accessToken } = getCachedAuthInfo()
     const sessionId = getSessionId()
     const device = getDeviceType()
+    const isPwa = isPwaStandalone()
 
     const payload = JSON.stringify({
       access_token: accessToken,
@@ -213,6 +233,8 @@ export function sendAnalyticsBeacon(events: BeaconEventInput[]): void {
         duration_ms: e.duration_ms ?? null,
         metadata: {
           device,
+          is_pwa: isPwa,
+          display_mode: isPwa ? 'standalone' : 'browser',
           ...(e.metadata ?? {}),
         },
       })),
@@ -243,11 +265,14 @@ export async function track(event: EventName, payload: TrackPayload = {}): Promi
     const userId    = await getUserId()
     const sessionId = getSessionId()
     const device    = getDeviceType()
+    const isPwa     = isPwaStandalone()
 
     const { question_id, test_id, feature, subject, chapter, difficulty, duration_ms, metadata } = payload
 
     const enrichedMetadata = {
       device,
+      is_pwa: isPwa,
+      display_mode: isPwa ? 'standalone' : 'browser',
       ...(metadata ?? {}),
     }
 

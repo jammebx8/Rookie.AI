@@ -1,0 +1,8 @@
+{
+  "crons": [
+    {
+      "path": "/api/pwa/notifications/dispatch",
+      "schedule": "0 12 * * *"
+    }
+  ]
+}
