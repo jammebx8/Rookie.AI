@@ -11,36 +11,58 @@ interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
 }
 
-type InstallPlatform = 'ios' | 'mac-safari' | 'android' | 'desktop';
+export type InstallPlatform = 'ios' | 'mac-safari' | 'android' | 'desktop';
 export type InstallSource = 'landing' | 'home' | 'other';
 export type PushPermissionState = NotificationPermission | 'unsupported';
-export type EnablePushResult = 'subscribed' | 'denied' | 'unsupported' | 'unauthenticated' | 'error';
+export type EnablePushResult =
+  | { status: 'subscribed' }
+  | {
+      status:
+        | 'denied'
+        | 'unsupported'
+        | 'ios_install_required'
+        | 'unauthenticated'
+        | 'vapid_missing'
+        | 'migration_required'
+        | 'push_service_error'
+        | 'sw_unavailable'
+        | 'error';
+      message: string;
+    };
 
 type PwaContextValue = {
   isInstalled: boolean;
+  platform: InstallPlatform;
   canPrompt: boolean;
   installing: boolean;
   promptInstall: (source?: InstallSource) => Promise<void>;
   openHelp: () => void;
   closeHelp: () => void;
+  pushStatusChecked: boolean;
   pushPermission: PushPermissionState;
   isPushSubscribed: boolean;
   pushLoading: boolean;
+  reminderNudgeDismissed: boolean;
+  dismissReminderNudge: () => void;
   enablePushNotifications: () => Promise<EnablePushResult>;
   disablePushNotifications: () => Promise<void>;
 };
 
 const PwaContext = createContext<PwaContextValue>({
   isInstalled: false,
+  platform: 'desktop',
   canPrompt: false,
   installing: false,
   promptInstall: async () => {},
   openHelp: () => {},
   closeHelp: () => {},
+  pushStatusChecked: false,
   pushPermission: 'default',
   isPushSubscribed: false,
   pushLoading: false,
-  enablePushNotifications: async () => 'error',
+  reminderNudgeDismissed: false,
+  dismissReminderNudge: () => {},
+  enablePushNotifications: async () => ({ status: 'error', message: 'Not initialized' }),
   disablePushNotifications: async () => {},
 });
 
@@ -102,6 +124,28 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
   return outputArray;
 }
 
+async function getActiveServiceWorker(): Promise<ServiceWorkerRegistration> {
+  let reg = await navigator.serviceWorker.getRegistration('/');
+  if (!reg) {
+    reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  }
+  if (reg.active) return reg;
+
+  return Promise.race([
+    navigator.serviceWorker.ready,
+    new Promise<ServiceWorkerRegistration>((_, reject) =>
+      setTimeout(() => reject(new Error('sw_timeout')), 8000)
+    ),
+  ]);
+}
+
+async function getValidAccessToken(): Promise<string | null> {
+  const { data: { session } } = await supabase.auth.getSession();
+  if (session?.access_token) return session.access_token;
+  const { data: refreshed } = await supabase.auth.refreshSession();
+  return refreshed?.session?.access_token ?? null;
+}
+
 export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [isInstalled, setIsInstalled] = useState(false);
@@ -110,9 +154,11 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [platform, setPlatform] = useState<InstallPlatform>('desktop');
   const [modalDark, setModalDark] = useState(false);
 
+  const [pushStatusChecked, setPushStatusChecked] = useState(false);
   const [pushPermission, setPushPermission] = useState<PushPermissionState>('default');
   const [isPushSubscribed, setIsPushSubscribed] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
+  const [reminderNudgeDismissed, setReminderNudgeDismissed] = useState(false);
 
   const lastInstallSourceRef = useRef<InstallSource>('other');
 
@@ -150,7 +196,6 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       }
     } catch {}
 
-    // Check push support & current subscription state
     const pushSupported =
       typeof window !== 'undefined' &&
       'serviceWorker' in navigator &&
@@ -159,6 +204,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
     if (!pushSupported) {
       setPushPermission('unsupported');
+      setPushStatusChecked(true);
     } else {
       setPushPermission(Notification.permission);
     }
@@ -170,27 +216,70 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
           if (!pushSupported) return;
           try {
             const sub = await reg.pushManager.getSubscription();
-            if (sub) {
-              setIsPushSubscribed(true);
-              const { data: { session } } = await supabase.auth.getSession();
-              if (session?.access_token) {
-                void fetch('/api/pwa/push/subscribe', {
-                  method: 'PATCH',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${session.access_token}`,
-                  },
-                  body: JSON.stringify({
-                    buddyId: readSelectedBuddyId(),
-                    isStandalone: standalone,
-                  }),
-                }).catch(() => {});
-              }
+            if (!sub || Notification.permission !== 'granted') {
+              setIsPushSubscribed(false);
+              return;
             }
-          } catch {}
+
+            const token = await getValidAccessToken();
+            if (!token) {
+              setIsPushSubscribed(true);
+              return;
+            }
+
+            const checkRes = await fetch(
+              `/api/pwa/push/subscribe?endpoint=${encodeURIComponent(sub.endpoint)}`,
+              { headers: { Authorization: `Bearer ${token}` } }
+            );
+            const checkJson = (await checkRes.json().catch(() => ({}))) as {
+              subscribed?: boolean;
+              migrationRequired?: boolean;
+            };
+
+            if (checkJson.subscribed) {
+              setIsPushSubscribed(true);
+              void fetch('/api/pwa/push/subscribe', {
+                method: 'PATCH',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                  buddyId: readSelectedBuddyId(),
+                  isStandalone: standalone,
+                }),
+              }).catch(() => {});
+            } else if (!checkJson.migrationRequired) {
+              // Browser has an active subscription not yet saved for this user — sync it.
+              const syncRes = await fetch('/api/pwa/push/subscribe', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({
+                  subscription: sub.toJSON(),
+                  platform:
+                    detectedPlatform === 'ios' || detectedPlatform === 'android'
+                      ? detectedPlatform
+                      : 'desktop',
+                  isStandalone: standalone,
+                  buddyId: readSelectedBuddyId(),
+                  userAgent: navigator.userAgent,
+                }),
+              });
+              setIsPushSubscribed(syncRes.ok);
+            } else {
+              setIsPushSubscribed(false);
+            }
+          } catch {
+            setIsPushSubscribed(false);
+          } finally {
+            setPushStatusChecked(true);
+          }
         })
         .catch(() => {
-          // Silent failure keeps app functional even if SW registration is blocked.
+          setPushStatusChecked(true);
         });
     }
 
@@ -233,6 +322,10 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
   const closeHelp = useCallback(() => {
     setHelpOpen(false);
+  }, []);
+
+  const dismissReminderNudge = useCallback(() => {
+    setReminderNudgeDismissed(true);
   }, []);
 
   useEffect(() => {
@@ -284,38 +377,106 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   );
 
   const enablePushNotifications = useCallback(async (): Promise<EnablePushResult> => {
+    if (typeof window === 'undefined') {
+      return { status: 'unsupported', message: 'Notifications require a browser.' };
+    }
+
     if (
-      typeof window === 'undefined' ||
       !('serviceWorker' in navigator) ||
       !('PushManager' in window) ||
       !('Notification' in window)
     ) {
       setPushPermission('unsupported');
-      return 'unsupported';
+      if (platform === 'ios' && !checkStandalone()) {
+        return {
+          status: 'ios_install_required',
+          message: 'On iPhone/iPad, tap Install app first and open Rookie from your Home Screen to enable reminders.',
+        };
+      }
+      return {
+        status: 'unsupported',
+        message: 'Push notifications are not supported in this browser.',
+      };
     }
 
     const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-    if (!vapidPublicKey) return 'error';
+    if (!vapidPublicKey) {
+      return {
+        status: 'vapid_missing',
+        message: 'Push VAPID key missing — restart the dev server or set NEXT_PUBLIC_VAPID_PUBLIC_KEY.',
+      };
+    }
 
     setPushLoading(true);
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session?.access_token) return 'unauthenticated';
+      const accessToken = await getValidAccessToken();
+      if (!accessToken) {
+        return {
+          status: 'unauthenticated',
+          message: 'Please sign in first to enable reminders.',
+        };
+      }
+
+      if (Notification.permission === 'denied') {
+        setPushPermission('denied');
+        return {
+          status: 'denied',
+          message: 'Notifications are blocked for this site. Click the lock/tune icon in your address bar → Notifications → Allow.',
+        };
+      }
 
       const permission = await Notification.requestPermission();
       setPushPermission(permission);
       if (permission !== 'granted') {
         void track('pwa_push_denied', { feature: 'home', metadata: { platform } });
-        return 'denied';
+        return {
+          status: 'denied',
+          message: 'Please allow notifications in your browser prompt to turn on reminders.',
+        };
       }
 
-      const registration = await navigator.serviceWorker.ready;
+      let registration: ServiceWorkerRegistration;
+      try {
+        registration = await getActiveServiceWorker();
+      } catch {
+        return {
+          status: 'sw_unavailable',
+          message: 'Service worker did not activate in time. Reload the page and try again.',
+        };
+      }
+
       let subscription = await registration.pushManager.getSubscription();
       if (!subscription) {
-        subscription = await registration.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
-        });
+        try {
+          subscription = await registration.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+          });
+        } catch (subErr) {
+          const errName = (subErr as { name?: string })?.name ?? '';
+          const errMsg = subErr instanceof Error ? subErr.message : String(subErr);
+
+          // If an old subscription exists with a different VAPID key, clear and retry once
+          if (errName === 'InvalidStateError') {
+            const stale = await registration.pushManager.getSubscription();
+            if (stale) await stale.unsubscribe().catch(() => {});
+            subscription = await registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+            });
+          } else if (errName === 'AbortError' || /push service/i.test(errMsg)) {
+            return {
+              status: 'push_service_error',
+              message:
+                'Browser push service blocked registration. If using Brave, enable "Use Google services for push messaging" in Settings → Privacy, or avoid Incognito mode.',
+            };
+          } else {
+            return {
+              status: 'error',
+              message: errMsg || 'Could not subscribe to browser push notifications.',
+            };
+          }
+        }
       }
 
       const subJson = subscription.toJSON();
@@ -323,7 +484,7 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.access_token}`,
+          Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify({
           subscription: subJson,
@@ -334,16 +495,40 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
         }),
       });
 
-      if (!res.ok) return 'error';
+      const resJson = (await res.json().catch(() => ({}))) as {
+        migrationRequired?: boolean;
+        error?: string;
+      };
+
+      if (!res.ok) {
+        if (resJson.migrationRequired) {
+          return {
+            status: 'migration_required',
+            message: 'Database setup incomplete: run pwa_push_migration.sql in Supabase SQL Editor.',
+          };
+        }
+        return {
+          status: 'error',
+          message: resJson.error || 'Could not save reminder subscription.',
+        };
+      }
 
       setIsPushSubscribed(true);
+      setReminderNudgeDismissed(true);
       void track('pwa_push_subscribed', {
         feature: 'home',
-        metadata: { platform, buddy_id: readSelectedBuddyId() },
+        metadata: {
+          platform,
+          is_standalone: checkStandalone(),
+          buddy_id: readSelectedBuddyId(),
+        },
       });
-      return 'subscribed';
-    } catch {
-      return 'error';
+      return { status: 'subscribed' };
+    } catch (err) {
+      return {
+        status: 'error',
+        message: err instanceof Error ? err.message : 'Could not enable reminders right now.',
+      };
     } finally {
       setPushLoading(false);
     }
@@ -353,19 +538,19 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
     setPushLoading(true);
     try {
-      const registration = await navigator.serviceWorker.ready;
-      const subscription = await registration.pushManager.getSubscription();
+      const registration = await navigator.serviceWorker.getRegistration('/');
+      const subscription = await registration?.pushManager.getSubscription();
       const endpoint = subscription?.endpoint;
       if (subscription) {
         await subscription.unsubscribe().catch(() => {});
       }
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.access_token) {
+      const accessToken = await getValidAccessToken();
+      if (accessToken) {
         await fetch('/api/pwa/push/subscribe', {
           method: 'DELETE',
           headers: {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${session.access_token}`,
+            Authorization: `Bearer ${accessToken}`,
           },
           body: JSON.stringify({ endpoint }),
         }).catch(() => {});
@@ -381,14 +566,18 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
     <PwaContext.Provider
       value={{
         isInstalled,
+        platform,
         canPrompt: Boolean(deferredPrompt),
         installing,
         promptInstall,
         openHelp,
         closeHelp,
+        pushStatusChecked,
         pushPermission,
         isPushSubscribed,
         pushLoading,
+        reminderNudgeDismissed,
+        dismissReminderNudge,
         enablePushNotifications,
         disablePushNotifications,
       }}
