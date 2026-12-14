@@ -3,10 +3,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { User } from '@supabase/supabase-js';
 import {
-  ArrowRight, BookOpenCheck, Check, CircleAlert, Flame, MessagesSquare, Moon, Plus, Sparkles, Sun, Timer,
+  ArrowRight, BookOpenCheck, Check, CircleAlert, Download, Flame, MessagesSquare, Moon, Plus, Sparkles, Sun, Timer,
 } from 'lucide-react';
 import { supabase } from '../public/src/utils/supabase';
 import { sale, salePerMonth } from '@/lib/sale';
+import { usePwaInstall } from '@/components/pwa/PwaProvider';
 
 import '@fontsource/open-sauce-two/400.css';
 import '@fontsource/open-sauce-two/500.css';
@@ -98,6 +99,7 @@ const I = {
   clock: <Timer size={22} strokeWidth={STROKE} aria-hidden="true" />,
   flame: <Flame size={22} strokeWidth={STROKE} aria-hidden="true" />,
   spark: <Sparkles size={14} strokeWidth={2} aria-hidden="true" />,
+  download: <Download size={15} strokeWidth={STROKE} aria-hidden="true" />,
 };
 
 const FEATS = [
@@ -183,6 +185,7 @@ export default function OnboardingPage() {
   useLandingMotion(rootRef, step);
   const students = useLiveStudents();
   const [stickyOn, setStickyOn] = useState(false);
+  const { isInstalled, installing, promptInstall } = usePwaInstall();
 
   // Mobile sticky sign-up: hidden on the hero, shown once you scroll past it.
   useEffect(() => {
@@ -422,6 +425,20 @@ export default function OnboardingPage() {
               title={theme === 'dark' ? 'Day mode' : 'Night owl mode'}>
               {theme === 'dark' ? I.sun : I.moon}
             </button>
+            {!isInstalled && (
+              <button
+                type="button"
+                className="rk-btn rk-btn-ghost rk-btn-sm rk-install-btn"
+                onClick={promptInstall}
+                disabled={installing}
+                aria-label="Install Rookie.AI app"
+                title="Install Rookie.AI app"
+              >
+                {I.download}
+                <span className="rk-install-label-full">Install app</span>
+                <span className="rk-install-label-short">Install</span>
+              </button>
+            )}
             <a href="#start" onClick={goToSignup} className="rk-btn rk-btn-primary rk-btn-sm rk-nav-cta">Start free</a>
           </div>
         </div>

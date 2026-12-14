@@ -3,10 +3,11 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { ArrowRight, Swords } from 'lucide-react';
+import { ArrowRight, Download, Swords } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Meta, Page, PageHeader, Row, Section } from '@/components/rookie/ui';
 import { notify } from '@/components/rookie/toast';
+import { usePwaInstall } from '@/components/pwa/PwaProvider';
 import { supabase } from '../../../public/src/utils/supabase';
 import { track } from '../../../lib/analytics';
 import { getGreeting } from './_parts/constants';
@@ -41,6 +42,7 @@ export default function HomePage() {
   const [exam, setExam] = useState('');
   const [saving, setSaving] = useState(false);
   const [phoneGateOpen, setPhoneGateOpen] = useState(() => isPhoneGateOpen());
+  const { isInstalled, installing, promptInstall } = usePwaInstall();
 
   // Shared data for the header, metric row and resume card (logic moved from the old cards)
   const streakData = useStreak();
@@ -149,19 +151,35 @@ export default function HomePage() {
           title={<>{getGreeting()}{firstName ? `, ${firstName}` : ', learner'}</>}
           sub={targetLine}
           action={
-            <Button
-              size="lg"
-              className="relative overflow-hidden h-11 rounded-control px-6 text-body font-bold gap-2 bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-[0_0_20px_rgba(37,99,235,0.35)] hover:shadow-[0_0_25px_rgba(37,99,235,0.55)] transition-all hover:scale-[1.02] active:scale-95 border border-white/20"
-              onClick={() => {
-                track('compete_button_clicked', { feature: 'compete' });
-                router.push('/compete');
-              }}
-            >
-              {/* Animated Continuous Slow Shine Beam */}
-              <span className="pointer-events-none absolute inset-0 -translate-x-full animate-comp-shine bg-gradient-to-r from-transparent via-white/35 to-transparent w-full h-full" />
-              <Swords className="size-4.5 text-amber-300 drop-shadow-[0_0_6px_rgba(252,211,77,0.7)]" />
-              <span className="tracking-wide">Compete</span>
-            </Button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {!isInstalled && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  loading={installing}
+                  iconStart={<Download />}
+                  onClick={promptInstall}
+                  className="h-11 rounded-control px-4"
+                  aria-label="Install Rookie.AI app"
+                >
+                  Install app
+                </Button>
+              )}
+              <Button
+                size="lg"
+                className="relative overflow-hidden h-11 rounded-control px-6 text-body font-bold gap-2 bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-[0_0_20px_rgba(37,99,235,0.35)] hover:shadow-[0_0_25px_rgba(37,99,235,0.55)] transition-all hover:scale-[1.02] active:scale-95 border border-white/20"
+                onClick={() => {
+                  track('compete_button_clicked', { feature: 'compete' });
+                  router.push('/compete');
+                }}
+              >
+                {/* Animated Continuous Slow Shine Beam */}
+                <span className="pointer-events-none absolute inset-0 -translate-x-full animate-comp-shine bg-gradient-to-r from-transparent via-white/35 to-transparent w-full h-full" />
+                <Swords className="size-4.5 text-amber-300 drop-shadow-[0_0_6px_rgba(252,211,77,0.7)]" />
+                <span className="tracking-wide">Compete</span>
+              </Button>
+            </div>
           }
         />
         <MotivationHeadline exam={exam} />

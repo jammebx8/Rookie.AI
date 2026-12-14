@@ -149,6 +149,13 @@
   border: 1px solid var(--line); color: var(--ink-2); transition: color .18s, border-color .18s;
 }
 .rk-icon-btn:hover { color: var(--ink); border-color: var(--ink-3); }
+.rk-install-btn { gap: 7px; }
+.rk-install-label-short { display: none; }
+@media (max-width: 480px) {
+  .rk-install-btn { padding: 0 11px; gap: 6px; font-size: .8125rem; }
+  .rk-install-label-full { display: none; }
+  .rk-install-label-short { display: inline; }
+}
 
 /* ── Hero ───────────────────────────────────────────────────── */
 .rk-hero { position: relative; overflow: hidden; border-bottom: 1px solid var(--line); }

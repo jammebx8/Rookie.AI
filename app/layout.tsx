@@ -6,6 +6,7 @@ import { AnalyticsTracker } from '@/components/AnalyticsTracker';
 import { FirebaseClientInit } from '@/components/FirebaseClientInit';
 import { GlobalPhoneGate } from '@/components/rookie/GlobalPhoneGate';
 import { GlobalStreakModal } from '@/components/rookie/GlobalStreakModal';
+import { PwaProvider } from '@/components/pwa/PwaProvider';
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://rookie.ai'),
@@ -72,7 +73,12 @@ export const metadata: Metadata = {
   icons: {
     icon: '/brand/rookie-owl.png',
     shortcut: '/brand/rookie-owl.png',
-    apple: '/brand/rookie-owl.png',
+    apple: '/icons/apple-touch-icon.png',
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'default',
+    title: 'Rookie',
   },
 };
 
@@ -88,11 +94,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <head />
       <body className="antialiased bg-[var(--background)] text-[var(--foreground)]">
-        <FirebaseClientInit />
-        <AnalyticsTracker />
-        {children}
-        <GlobalPhoneGate />
-        <GlobalStreakModal />
+        <PwaProvider>
+          <FirebaseClientInit />
+          <AnalyticsTracker />
+          {children}
+          <GlobalPhoneGate />
+          <GlobalStreakModal />
+        </PwaProvider>
         {/* Razorpay checkout SDK — loaded once for the whole app */}
         <Script
           src="https://checkout.razorpay.com/v1/checkout.js"
