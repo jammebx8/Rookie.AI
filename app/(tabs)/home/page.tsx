@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { ArrowRight, Bell, BellRing, Download, Swords, X } from 'lucide-react';
+import { ArrowRight, Bell, BellRing, Download, Swords } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Meta, Page, PageHeader, Row, Section } from '@/components/rookie/ui';
 import { notify } from '@/components/rookie/toast';
@@ -42,18 +42,14 @@ export default function HomePage() {
   const [exam, setExam] = useState('');
   const [saving, setSaving] = useState(false);
   const [phoneGateOpen, setPhoneGateOpen] = useState(() => isPhoneGateOpen());
-  const [reminderError, setReminderError] = useState<string | null>(null);
   const {
     isInstalled,
     platform,
     installing,
     promptInstall,
-    pushStatusChecked,
     pushPermission,
     isPushSubscribed,
     pushLoading,
-    reminderNudgeDismissed,
-    dismissReminderNudge,
     enablePushNotifications,
     disablePushNotifications,
   } = usePwaInstall();
@@ -61,25 +57,7 @@ export default function HomePage() {
   const canShowRemindersBtn =
     pushPermission !== 'unsupported' || (platform === 'ios' && !isInstalled);
 
-  const showReminderNudge =
-    pushStatusChecked &&
-    !isPushSubscribed &&
-    !reminderNudgeDismissed &&
-    !phoneGateOpen &&
-    !showProfileModal &&
-    canShowRemindersBtn;
-
-  useEffect(() => {
-    if (!showReminderNudge) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismissReminderNudge();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showReminderNudge, dismissReminderNudge]);
-
   const handleToggleReminders = async () => {
-    setReminderError(null);
     if (isPushSubscribed) {
       await disablePushNotifications();
       notify.info('Daily study reminders paused');
@@ -89,14 +67,11 @@ export default function HomePage() {
     if (res.status === 'subscribed') {
       notify.success('Study reminders enabled — max 1 gentle nudge a day.');
     } else if (res.status === 'ios_install_required') {
-      setReminderError(res.message);
       notify.info(res.message);
       void promptInstall('home');
     } else if (res.status === 'unsupported') {
-      setReminderError(res.message);
       notify.info(res.message);
     } else {
-      setReminderError(res.message);
       notify.error(res.message);
     }
   };
@@ -203,13 +178,6 @@ export default function HomePage() {
       />
 
       <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45 }}>
-        {showReminderNudge && (
-          <div
-            onClick={dismissReminderNudge}
-            className="fixed inset-0 z-40 bg-black/45 backdrop-blur-[2px]"
-            aria-hidden="true"
-          />
-        )}
         {/* ── Greeting ── */}
         <PageHeader
           title={<>{getGreeting()}{firstName ? `, ${firstName}` : ', learner'}</>}
@@ -217,130 +185,19 @@ export default function HomePage() {
           action={
             <div className="flex flex-wrap items-center gap-2.5">
               {canShowRemindersBtn && (
-                <div className={showReminderNudge ? 'relative z-50' : 'relative'}>
-                  <Button
-                    type="button"
-                    variant={isPushSubscribed ? 'secondary' : 'outline'}
-                    size="lg"
-                    loading={pushLoading}
-                    iconStart={isPushSubscribed ? <BellRing /> : <Bell />}
-                    onClick={() => void handleToggleReminders()}
-                    className={
-                      showReminderNudge
-                        ? 'relative h-11 rounded-control px-4 ring-2 ring-sky-400 ring-offset-2 ring-offset-background shadow-[0_0_24px_rgba(56,189,248,0.6)] animate-pulse'
-                        : 'h-11 rounded-control px-4'
-                    }
-                    aria-label={isPushSubscribed ? 'Reminders enabled' : 'Enable daily reminders'}
-                    title={isPushSubscribed ? 'Daily reminders on (click to pause)' : 'Get max 1 daily study reminder'}
-                  >
-                    {isPushSubscribed ? 'Reminders on' : 'Reminders'}
-                  </Button>
-
-                  {showReminderNudge && (
-                    <div
-                      role="dialog"
-                      aria-modal="false"
-                      aria-labelledby="rk-reminder-nudge-title"
-                      className="fixed inset-x-4 top-28 z-50 rounded-card border border-sky-400/50 bg-card p-4 text-card-foreground shadow-2xl ring-1 ring-black/10 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-3 sm:w-80 dark:ring-white/15"
-                    >
-                      {/* Pointer arrow toward highlighted Reminders button */}
-                      <span
-                        aria-hidden="true"
-                        className="hidden sm:block absolute -top-2 right-10 size-3.5 rotate-45 border-l border-t border-sky-400/50 bg-card"
-                      />
-
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
-                          <img
-                            src="/brand/rookie-owl.png"
-                            alt=""
-                            width={32}
-                            height={32}
-                            className="size-8 rounded-lg shrink-0"
-                          />
-                          <div>
-                            <h3 id="rk-reminder-nudge-title" className="text-body-sm font-bold text-foreground leading-tight">
-                              Turn on daily reminders
-                            </h3>
-                            <p className="text-[11px] font-medium text-sky-600 dark:text-sky-400">
-                              Max 1 gentle nudge a day · no spam
-                            </p>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={dismissReminderNudge}
-                          aria-label="Dismiss reminder prompt"
-                          className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-                        >
-                          <X className="size-4" />
-                        </button>
-                      </div>
-
-                      <p className="mt-2.5 text-xs leading-relaxed text-muted-foreground">
-                        {platform === 'ios' && !isInstalled ? (
-                          <>
-                            Install Rookie to your Home Screen first, then tap{' '}
-                            <strong className="text-foreground">Reminders</strong> so your AI buddy can keep your streak alive.
-                          </>
-                        ) : pushPermission === 'denied' ? (
-                          <>
-                            Notifications are blocked in your browser. Click the lock/tune icon beside the address bar, set{' '}
-                            <strong className="text-foreground">Notifications → Allow</strong>, then retry below.
-                          </>
-                        ) : (
-                          <>
-                            Tap the highlighted <strong className="text-foreground">Reminders</strong> button above or below to stay consistent with 1 quick daily check-in from your AI buddy.
-                          </>
-                        )}
-                      </p>
-
-                      {reminderError && (
-                        <p className="mt-2 rounded-lg bg-destructive/10 px-2.5 py-1.5 text-[11px] font-medium text-destructive">
-                          {reminderError}
-                        </p>
-                      )}
-
-                      <div className="mt-3.5 flex items-center gap-2">
-                        {platform === 'ios' && !isInstalled ? (
-                          <Button
-                            type="button"
-                            size="sm"
-                            iconStart={<Download />}
-                            onClick={() => {
-                              dismissReminderNudge();
-                              void promptInstall('home');
-                            }}
-                            className="flex-1 rounded-control"
-                          >
-                            Install app first
-                          </Button>
-                        ) : (
-                          <Button
-                            type="button"
-                            size="sm"
-                            loading={pushLoading}
-                            iconStart={<Bell />}
-                            onClick={() => void handleToggleReminders()}
-                            className="flex-1 rounded-control"
-                          >
-                            {pushPermission === 'denied' ? 'I allowed it, retry' : 'Turn on Reminders'}
-                          </Button>
-                        )}
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          onClick={dismissReminderNudge}
-                          className="rounded-control text-muted-foreground"
-                        >
-                          Later
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </div>
+                <Button
+                  type="button"
+                  variant={isPushSubscribed ? 'secondary' : 'outline'}
+                  size="lg"
+                  loading={pushLoading}
+                  iconStart={isPushSubscribed ? <BellRing /> : <Bell />}
+                  onClick={() => void handleToggleReminders()}
+                  className="h-11 rounded-control px-4"
+                  aria-label={isPushSubscribed ? 'Reminders enabled' : 'Enable daily reminders'}
+                  title={isPushSubscribed ? 'Daily reminders on (click to pause)' : 'Get max 1 daily study reminder'}
+                >
+                  {isPushSubscribed ? 'Reminders on' : 'Reminders'}
+                </Button>
               )}
               {!isInstalled && (
                 <Button

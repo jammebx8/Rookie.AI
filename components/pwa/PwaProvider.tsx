@@ -42,8 +42,6 @@ type PwaContextValue = {
   pushPermission: PushPermissionState;
   isPushSubscribed: boolean;
   pushLoading: boolean;
-  reminderNudgeDismissed: boolean;
-  dismissReminderNudge: () => void;
   enablePushNotifications: () => Promise<EnablePushResult>;
   disablePushNotifications: () => Promise<void>;
 };
@@ -60,8 +58,6 @@ const PwaContext = createContext<PwaContextValue>({
   pushPermission: 'default',
   isPushSubscribed: false,
   pushLoading: false,
-  reminderNudgeDismissed: false,
-  dismissReminderNudge: () => {},
   enablePushNotifications: async () => ({ status: 'error', message: 'Not initialized' }),
   disablePushNotifications: async () => {},
 });
@@ -158,7 +154,6 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
   const [pushPermission, setPushPermission] = useState<PushPermissionState>('default');
   const [isPushSubscribed, setIsPushSubscribed] = useState(false);
   const [pushLoading, setPushLoading] = useState(false);
-  const [reminderNudgeDismissed, setReminderNudgeDismissed] = useState(false);
 
   const lastInstallSourceRef = useRef<InstallSource>('other');
 
@@ -322,10 +317,6 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
 
   const closeHelp = useCallback(() => {
     setHelpOpen(false);
-  }, []);
-
-  const dismissReminderNudge = useCallback(() => {
-    setReminderNudgeDismissed(true);
   }, []);
 
   useEffect(() => {
@@ -514,7 +505,6 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
       }
 
       setIsPushSubscribed(true);
-      setReminderNudgeDismissed(true);
       void track('pwa_push_subscribed', {
         feature: 'home',
         metadata: {
@@ -576,8 +566,6 @@ export function PwaProvider({ children }: { children: React.ReactNode }) {
         pushPermission,
         isPushSubscribed,
         pushLoading,
-        reminderNudgeDismissed,
-        dismissReminderNudge,
         enablePushNotifications,
         disablePushNotifications,
       }}
