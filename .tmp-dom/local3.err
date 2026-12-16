@@ -1,0 +1,6 @@
+[11580:17584:1216/210106.099:ERROR:chrome\browser\extensions\external_registry_loader_win.cc:144] Missing value path for key Software\Google\Chrome\Extensions\dngcpimnedloihjnnfngkgjoidhnaolf.
+[11580:17584:1216/210106.105:ERROR:chrome\browser\extensions\external_registry_loader_win.cc:144] Missing value path for key Software\Google\Chrome\Extensions\fcoeoabgfenejglbffodgkkbkcdhcgfn.
+WARNING: All log messages before absl::InitializeLog() is called are written to STDERR
+I0000 00:00:1797435070.062181   16012 voice_transcription.cc:58] Registering VoiceTranscriptionCapability
+Created TensorFlow Lite XNNPACK delegate for CPU.
+Attempting to use a delegate that only supports static-sized tensors with a graph that has dynamic-sized tensors (tensor#-1 is a dynamic-sized tensor).
