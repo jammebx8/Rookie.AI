@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   getSupabaseAdminClient,
   getSupabaseAuthClient,
+  resolveUserTierServer,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
 } from '@/lib/tierServer';
@@ -46,6 +47,14 @@ export async function GET(req: NextRequest) {
       global: { headers: { Authorization: `Bearer ${token}` } },
     });
     const db = getSupabaseAdminClient() ?? userScopedClient;
+
+    const tierState = await resolveUserTierServer(db, user);
+    if (!tierState.hasFullAccess) {
+      return NextResponse.json(
+        { error: 'Rookie Pass required for Weakness Insights.', locked: true },
+        { status: 403 }
+      );
+    }
 
     // 1. Gather all historical attempts across Rookie features in parallel
     const [attemptsRes, activityRes, testAttemptsRes, analyticsRes] = await Promise.all([

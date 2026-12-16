@@ -2055,7 +2055,20 @@ export default function QuestionViewerClient() {
                         <Button variant="secondary" onClick={() => router.push('/home')} className="h-10 rounded-control px-5">
                           Back to Home
                         </Button>
-                        <Button variant="ghost" onClick={() => router.push('/insights')} className="h-10 rounded-control px-4">
+                        <Button
+                          variant="ghost"
+                          onClick={async () => {
+                            const tier = await fetchUserTier(true)
+                            if (!tier.hasFullAccess) {
+                              setShowPassModal(true)
+                              void refreshTier(false)
+                              return
+                            }
+                            router.push('/insights')
+                          }}
+                          className="h-10 rounded-control px-4"
+                        >
+                          {!hasFullAccess && <Lock className="size-3.5" />}
                           View Insights
                         </Button>
                       </div>

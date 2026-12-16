@@ -9,8 +9,9 @@
  *   - 'trial' : Full access for 5 distinct active days (days with >= 1 question attempt)
  *   - 'free'  : Trial ended / downgraded.
  *               Unlocked: QuestionViewer (+ unlimited AI solutions), Daily Practice,
- *                         Adaptive Practice, Compete, Bookmarks
- *               Locked:   Similar Questions, Custom Tests, Mock Tests (all shifts),
+ *                         Adaptive Practice, Bookmarks
+ *               Locked:   Compete, Your Weakness & Insights, Similar Questions,
+ *                         Custom Tests, Mock Tests (all shifts),
  *                         JEE Advanced, Forgetting Curve Revision
  */
 

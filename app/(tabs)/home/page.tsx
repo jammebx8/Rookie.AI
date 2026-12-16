@@ -3,13 +3,16 @@
 import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
-import { ArrowRight, Bell, BellRing, Download, Swords } from 'lucide-react';
+import { ArrowRight, Bell, BellRing, Download, Lock, Swords } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Meta, Page, PageHeader, Row, Section } from '@/components/rookie/ui';
 import { notify } from '@/components/rookie/toast';
 import { usePwaInstall } from '@/components/pwa/PwaProvider';
 import { supabase } from '../../../public/src/utils/supabase';
 import { track } from '../../../lib/analytics';
+import { bustPassCache } from '../../../lib/rookiePass';
+import { bustTierCache, fetchUserTier, useUserTier } from '../../../lib/userTier';
+import RookiePassModal from '@/components/rookie/RookiePassModal';
 import { getGreeting } from './_parts/constants';
 import { resumeHref, useDailyGoal, useRecentSession, useStreak } from './_parts/hooks';
 import { LongestMetric, MonthDaysMetric, StreakMetric, TodayMetric } from './_parts/metrics';
@@ -43,6 +46,9 @@ export default function HomePage() {
   const [exam, setExam] = useState('');
   const [saving, setSaving] = useState(false);
   const [phoneGateOpen, setPhoneGateOpen] = useState(() => isPhoneGateOpen());
+  const [showCompetePassModal, setShowCompetePassModal] = useState(false);
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier();
+  const competeLocked = tierLoaded && !hasFullAccess;
   const {
     isInstalled,
     platform,
@@ -221,7 +227,13 @@ export default function HomePage() {
               <Button
                 size="lg"
                 className="relative overflow-hidden h-11 rounded-control px-6 text-body font-bold gap-2 bg-gradient-to-r from-sky-600 via-blue-600 to-indigo-600 hover:from-sky-500 hover:to-indigo-500 text-white shadow-[0_0_20px_rgba(37,99,235,0.35)] hover:shadow-[0_0_25px_rgba(37,99,235,0.55)] transition-all hover:scale-[1.02] active:scale-95 border border-white/20"
-                onClick={() => {
+                onClick={async () => {
+                  const tier = await fetchUserTier(true);
+                  if (!tier.hasFullAccess) {
+                    setShowCompetePassModal(true);
+                    void refreshTier(false);
+                    return;
+                  }
                   track('compete_button_clicked', { feature: 'compete' });
                   router.push('/compete');
                 }}
@@ -230,6 +242,7 @@ export default function HomePage() {
                 <span className="pointer-events-none absolute inset-0 -translate-x-full animate-comp-shine bg-gradient-to-r from-transparent via-white/35 to-transparent w-full h-full" />
                 <Swords className="size-4.5 text-amber-300 drop-shadow-[0_0_6px_rgba(252,211,77,0.7)]" />
                 <span className="tracking-wide">Compete</span>
+                {competeLocked && <Lock className="size-3.5 text-amber-200" />}
               </Button>
             </div>
           }
@@ -264,6 +277,22 @@ export default function HomePage() {
 
         <HomeFooter />
       </motion.div>
+
+      <RookiePassModal
+        isOpen={showCompetePassModal}
+        onClose={() => setShowCompetePassModal(false)}
+        feature="compete"
+        triggerSource="home_compete_gate"
+        title="Unlock Compete 1v1 Battles"
+        description="Your 5-day trial has ended. Upgrade to Rookie Pass to battle opponents 1-on-1 in real time, earn Rookie Coins, and climb the leaderboard."
+        onSuccess={() => {
+          bustPassCache();
+          bustTierCache();
+          setShowCompetePassModal(false);
+          void refreshTier(true);
+          router.push('/compete');
+        }}
+      />
     </Page>
   );
 }

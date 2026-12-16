@@ -2,28 +2,48 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowRight, BrainCircuit } from 'lucide-react';
+import { ArrowRight, BrainCircuit, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Bar, Card, CardHead, ListRow, Meta, Section, Skeleton, Tag } from '@/components/rookie/ui';
+import RookiePassModal from '@/components/rookie/RookiePassModal';
 import { supabase } from '@/public/src/utils/supabase';
 import { track } from '@/lib/analytics';
+import { bustPassCache } from '@/lib/rookiePass';
+import { bustTierCache, fetchUserTier, useUserTier } from '@/lib/userTier';
 import type { StudentInsightsResponse } from '@/lib/insightsEngine';
 
 /**
- * "Your mistake insights" block on `/home` — a calm summary of weak topics
- * with a single blue "View Insights" CTA. Deep analysis lives on `/insights`.
+ * "Your Weakness" block on `/home` — paid & active trial only.
+ * Summarizes weak topics with a "View Insights" CTA. Deep analysis lives on `/insights`.
  */
 export function ForgettingCurveSection() {
   const router = useRouter();
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier();
   const [insights, setInsights] = useState<StudentInsightsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [locked, setLocked] = useState(false);
+  const [showPassModal, setShowPassModal] = useState(false);
 
-  const openInsights = () => {
+  const openInsights = async () => {
+    const tier = await fetchUserTier(true);
+    if (!tier.hasFullAccess) {
+      setLocked(true);
+      setShowPassModal(true);
+      void refreshTier(false);
+      return;
+    }
     void track('insights_cta_clicked', { feature: 'insights', metadata: { source: 'home' } });
     router.push('/insights');
   };
 
   const loadInsights = useCallback(async () => {
+    if (!tierLoaded) return;
+    if (!hasFullAccess) {
+      setLocked(true);
+      setLoading(false);
+      return;
+    }
+    setLocked(false);
     try {
       const {
         data: { session },
@@ -37,6 +57,11 @@ export function ForgettingCurveSection() {
         headers: { Authorization: `Bearer ${token}` },
         cache: 'no-store',
       });
+      if (res.status === 403) {
+        setLocked(true);
+        void refreshTier(true);
+        return;
+      }
       if (res.ok) {
         const json = (await res.json()) as StudentInsightsResponse;
         setInsights(json);
@@ -46,7 +71,7 @@ export function ForgettingCurveSection() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [tierLoaded, hasFullAccess, refreshTier]);
 
   useEffect(() => {
     void loadInsights();
@@ -59,11 +84,11 @@ export function ForgettingCurveSection() {
     };
   }, [loadInsights]);
 
-  if (loading) {
+  if (!tierLoaded || loading) {
     return (
       <Section
-        title="Your mistake insights"
-        text="Mistake patterns and topic-level mastery from your solved PYQs."
+        title="Your Weakness"
+        text="Topic-level mastery and recurring mistake patterns from your solved PYQs."
       >
         <Card>
           <Skeleton className="h-40 w-full" />
@@ -72,11 +97,61 @@ export function ForgettingCurveSection() {
     );
   }
 
+  if (locked || !hasFullAccess) {
+    return (
+      <Section
+        title="Your Weakness"
+        text="Topic-level mastery and recurring mistake patterns from your solved PYQs."
+      >
+        <Card className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="grid size-10 shrink-0 place-items-center rounded-control bg-warning-surface text-warning-text">
+              <Lock className="size-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Tag tone="warning">Rookie Pass Required</Tag>
+              </div>
+              <p className="mt-1.5 text-body font-semibold text-foreground">
+                Unlock Your Weakness & Mistake Insights
+              </p>
+              <Meta className="mt-0.5 block">
+                Your 5-day trial has ended. Upgrade to Rookie Pass to pinpoint weak syllabus topics, spot recurring mistake patterns, and drill targeted PYQs.
+              </Meta>
+            </div>
+          </div>
+          <Button
+            className="h-10 shrink-0 rounded-control px-5"
+            onClick={() => setShowPassModal(true)}
+          >
+            <Lock className="size-4" /> Unlock Weakness Insights
+          </Button>
+        </Card>
+
+        <RookiePassModal
+          isOpen={showPassModal}
+          onClose={() => setShowPassModal(false)}
+          feature="insights"
+          triggerSource="home_weakness_gate"
+          title="Unlock Your Weakness & Mistake Insights"
+          description="Pinpoint your weakest JEE sub-topics, detect recurring mistake traps, and drill targeted PYQs with Rookie Pass."
+          onSuccess={() => {
+            bustPassCache();
+            bustTierCache();
+            setLocked(false);
+            setShowPassModal(false);
+            void refreshTier(true).then(() => void loadInsights());
+          }}
+        />
+      </Section>
+    );
+  }
+
   if (!insights || insights.summary.totalAttempts === 0) {
     return (
       <Section
-        title="Your mistake insights"
-        text="Mistake patterns and topic-level mastery from your solved PYQs."
+        title="Your Weakness"
+        text="Topic-level mastery and recurring mistake patterns from your solved PYQs."
       >
         <Card className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
@@ -88,11 +163,11 @@ export function ForgettingCurveSection() {
                 Insights unlock after your first solved questions
               </p>
               <Meta className="mt-0.5 block">
-                We cluster your wrong attempts, spot recurring traps, and pinpoint weak topics like Potentiometer or Aldol.
+                We cluster your wrong attempts, spot recurring traps, and pinpoint weak topics.
               </Meta>
             </div>
           </div>
-          <Button className="h-9 shrink-0 rounded-control px-4" onClick={openInsights}>
+          <Button className="h-9 shrink-0 rounded-control px-4" onClick={() => void openInsights()}>
             View Insights <ArrowRight className="size-4" />
           </Button>
         </Card>
@@ -104,7 +179,14 @@ export function ForgettingCurveSection() {
   const topWeaknesses = weakTopics.slice(0, 4);
   const topPattern = patterns[0] ?? null;
 
-  const openTargetedPractice = (chapter: string, topic: string, qids: string[]) => {
+  const openTargetedPractice = async (chapter: string, topic: string, qids: string[]) => {
+    const tier = await fetchUserTier(true);
+    if (!tier.hasFullAccess) {
+      setLocked(true);
+      setShowPassModal(true);
+      void refreshTier(false);
+      return;
+    }
     void track('insights_drill_started', {
       feature: 'insights',
       chapter,
@@ -117,7 +199,7 @@ export function ForgettingCurveSection() {
 
   return (
     <Section
-      title="Your mistake insights"
+      title="Your Weakness"
       text="Topic-level mastery and recurring mistake patterns from your solved PYQs."
     >
       <Card>
@@ -135,7 +217,7 @@ export function ForgettingCurveSection() {
             />
           </div>
 
-          <Button onClick={openInsights} className="h-10 shrink-0 rounded-control px-5">
+          <Button onClick={() => void openInsights()} className="h-10 shrink-0 rounded-control px-5">
             View Insights <ArrowRight className="size-4" />
           </Button>
         </div>
@@ -155,12 +237,12 @@ export function ForgettingCurveSection() {
                   role="button"
                   tabIndex={0}
                   onClick={() =>
-                    openTargetedPractice(w.chapter, w.topic, w.wrongQuestionIds)
+                    void openTargetedPractice(w.chapter, w.topic, w.wrongQuestionIds)
                   }
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      openTargetedPractice(w.chapter, w.topic, w.wrongQuestionIds);
+                      void openTargetedPractice(w.chapter, w.topic, w.wrongQuestionIds);
                     }
                   }}
                   className="cursor-pointer flex-col items-stretch gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
@@ -181,7 +263,7 @@ export function ForgettingCurveSection() {
                   </div>
 
                   <div className="flex items-center gap-3 sm:w-52 sm:shrink-0">
-                    <Bar value={w.masteryPct} tone={barTone} className="flex-1" />
+                    <Bar value={w.masteryPct} tone={barTone} className="h-2 flex-1 bg-fg/15" />
                     <span className="inline-flex shrink-0 items-center gap-1 text-label font-semibold text-primary">
                       Practice <ArrowRight className="size-3.5" />
                     </span>

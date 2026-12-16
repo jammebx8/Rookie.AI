@@ -33,10 +33,10 @@ export interface RookiePassModalProps {
 }
 
 const HARD_LIMIT_PERKS = [
-  'Similar Questions & Revision',
+  'Your Weakness Insights & Smart Revision',
+  'Compete 1v1 Battles & Friend Challenges',
   'Full PYQ Mock Shifts & Custom Tests',
-  'Forgetting Curve & Spaced Repetition Queue',
-  'All JEE Advanced PYQs & AI Buddies',
+  'Similar Questions, JEE Advanced & AI Buddies',
 ] as const
 
 export default function RookiePassModal({
@@ -158,7 +158,7 @@ export default function RookiePassModal({
 
   const resolvedDescription =
     description ??
-    'Get full access to Similar Questions, Forgetting Curve Revision, Custom Tests, all PYQ Mock Shifts, and JEE Advanced.'
+    'Get full access to Your Weakness Insights, Compete 1v1, Similar Questions, Forgetting Curve Revision, Custom Tests, all PYQ Mock Shifts, and JEE Advanced.'
 
   const displayPerks = isHardBlocked ? HARD_LIMIT_PERKS : pricing.perks
 

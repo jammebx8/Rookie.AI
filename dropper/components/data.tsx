@@ -46,7 +46,7 @@ export function Dot({ tone = 'success', pulse = false, className }: { tone?: 'su
 export function Bar({ value, className, tone = 'primary' }: { value: number; className?: string; tone?: 'primary' | 'success' | 'danger' | 'warning' }) {
   const fill = { primary: 'bg-action-primary', success: 'bg-success', danger: 'bg-danger', warning: 'bg-warning' }[tone];
   return (
-    <div role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100} className={cn('h-1.5 overflow-hidden rounded-round bg-sunken', className)}>
+    <div role="progressbar" aria-valuenow={Math.round(value)} aria-valuemin={0} aria-valuemax={100} className={cn('h-1.5 overflow-hidden rounded-round bg-fg/15', className)}>
       <motion.div className={cn('h-full rounded-round', fill)} initial={{ width: 0 }} animate={{ width: `${Math.max(0, Math.min(100, value))}%` }}
         transition={{ duration: 0.9, ease: [0.2, 0.7, 0.2, 1] }} />
     </div>

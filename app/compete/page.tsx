@@ -2,6 +2,7 @@
 
 import React, { Suspense, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { Lock, Swords } from 'lucide-react';
 import { CompeteHeader } from './_parts/CompeteHeader';
 import { CompeteSplash } from './_parts/CompeteSplash';
 import { CompeteWaiting } from './_parts/CompeteWaiting';
@@ -9,10 +10,13 @@ import { CompeteMatchmaking } from './_parts/CompeteMatchmaking';
 import { CompeteCountdown } from './_parts/CompeteCountdown';
 import { CompeteBattle, type BattleLiveBridge } from './_parts/CompeteBattle';
 import { CompeteResult } from './_parts/CompeteResult';
+import RookiePassModal from '@/components/rookie/RookiePassModal';
 import { track } from '@/lib/analytics';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
 import { notify, Toaster } from '@/components/rookie/toast';
 import { syncDailyLimitFromDB } from '@/lib/dailyLimit';
+import { bustPassCache } from '@/lib/rookiePass';
+import { bustTierCache, fetchUserTier, recordTrialActiveDay, useUserTier } from '@/lib/userTier';
 import { supabase } from '@/public/src/utils/supabase';
 import {
   getCompeteUserStats,
@@ -51,6 +55,8 @@ function CompeteInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const challengeParam = searchParams.get('challenge')?.trim() || null;
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier();
+  const [showPassModal, setShowPassModal] = useState(false);
 
   // User identity & economy state
   const [userId, setUserId] = useState<string | null>(null);
@@ -365,14 +371,19 @@ function CompeteInner() {
   );
 
   useEffect(() => {
+    void refreshTier(true);
+  }, [refreshTier]);
+
+  useEffect(() => {
     if (!challengeParam) return;
+    if (!tierLoaded || !hasFullAccess) return;
     if (challengeHandledRef.current === challengeParam) return;
     challengeHandledRef.current = challengeParam;
     const kickoff = window.setTimeout(() => {
       void startChallengeBattle(challengeParam);
     }, 0);
     return () => window.clearTimeout(kickoff);
-  }, [challengeParam, startChallengeBattle]);
+  }, [challengeParam, tierLoaded, hasFullAccess, startChallengeBattle]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -393,6 +404,13 @@ function CompeteInner() {
 
   // Step 0 -> Step 1: Random opponent matchmaking (3 random questions)
   const handleStartMatchmaking = useCallback(async () => {
+    const tier = await fetchUserTier(true);
+    if (!tier.hasFullAccess) {
+      setShowPassModal(true);
+      void refreshTier(false);
+      return;
+    }
+
     resetChallengeRealtime();
     const currentStats = getCompeteUserStats();
     setUserStats(currentStats);
@@ -406,11 +424,18 @@ function CompeteInner() {
     });
 
     setStage('matchmaking');
-  }, [resetChallengeRealtime]);
+  }, [resetChallengeRealtime, refreshTier]);
 
   // Create a shareable friend challenge link (3 random questions)
   const handleCreateFriendChallenge = useCallback(async () => {
     try {
+      const tier = await fetchUserTier(true);
+      if (!tier.hasFullAccess) {
+        setShowPassModal(true);
+        void refreshTier(false);
+        return null;
+      }
+
       const {
         data: { session },
       } = await supabase.auth.getSession();
@@ -427,6 +452,11 @@ function CompeteInner() {
           creatorElo: userStats.elo,
         }),
       });
+      if (res.status === 403) {
+        setShowPassModal(true);
+        void refreshTier(true);
+        return null;
+      }
       if (!res.ok) return null;
       const json = (await res.json()) as {
         challengeId: string;
@@ -459,7 +489,7 @@ function CompeteInner() {
     } catch {
       return null;
     }
-  }, [userName, userAvatar, userCoins, userStats.elo]);
+  }, [userName, userAvatar, userCoins, userStats.elo, refreshTier]);
 
   /** Modal closed (share or X) → the creator waits live for their friend to join. */
   const handleChallengeLinkClosed = useCallback(() => {
@@ -547,6 +577,7 @@ function CompeteInner() {
       });
 
       setStage('result');
+      void recordTrialActiveDay();
       notifyAttemptRecorded();
     },
     [opponent, userCoins, userId, activeChallengeId, challengeRole, questions.length, liveOpponent]
@@ -554,6 +585,13 @@ function CompeteInner() {
 
   const handleRematch = useCallback(async (): Promise<'accepted' | 'declined' | 'blocked'> => {
     if (!opponent) return 'declined';
+
+    const tier = await fetchUserTier(true);
+    if (!tier.hasFullAccess) {
+      setShowPassModal(true);
+      void refreshTier(false);
+      return 'blocked';
+    }
 
     track('compete_rematch_clicked', {
       feature: 'compete',
@@ -597,7 +635,7 @@ function CompeteInner() {
 
     setRematchCount((c) => c + 1);
     return 'accepted';
-  }, [opponent, rematchCount]);
+  }, [opponent, rematchCount, refreshTier]);
 
   const handleStartRematchCountdown = useCallback(() => {
     resetChallengeRealtime();
@@ -636,6 +674,80 @@ function CompeteInner() {
         }),
     };
   }, [liveClient, liveOpponent]);
+
+  if (!tierLoaded) {
+    return (
+      <div className="flex min-h-svh items-center justify-center bg-[#050914] text-sm text-slate-300">
+        Loading Compete…
+      </div>
+    );
+  }
+
+  if (!hasFullAccess) {
+    return (
+      <div className="relative min-h-svh w-full flex flex-col bg-[#050914] text-white overflow-x-hidden">
+        <CompeteHeader examTitle={userExam} inBattle={false} onExit={handleExit} />
+
+        <main className="relative flex flex-1 flex-col items-center justify-center w-full z-10 px-4 py-8">
+          <div className="pointer-events-none absolute inset-0 flex items-center justify-center overflow-hidden">
+            <div className="h-[360px] w-[560px] rounded-full bg-gradient-to-r from-blue-700/15 via-sky-500/10 to-indigo-700/15 blur-[100px]" />
+          </div>
+
+          <div className="relative w-full max-w-md rounded-2xl border border-white/10 bg-white/[0.04] p-6 sm:p-8 text-center backdrop-blur-md shadow-2xl">
+            <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-full bg-amber-400/15 border border-amber-400/30 text-amber-300">
+              <Lock className="size-5" />
+            </div>
+
+            <div className="inline-block rounded-full bg-sky-500/10 border border-sky-400/20 px-3 py-1 text-[11px] font-bold uppercase tracking-widest text-sky-300 mb-3">
+              Rookie Pass Required
+            </div>
+
+            <h1 className="text-xl sm:text-2xl font-bold text-white">
+              Compete 1v1 is a Paid &amp; Trial Feature
+            </h1>
+
+            <p className="mt-2.5 text-sm text-slate-300 leading-relaxed">
+              Your 5 active trial days are complete. Upgrade to Rookie Pass to battle opponents 1-on-1 in real time, earn Rookie Coins, and climb the leaderboard.
+            </p>
+
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={() => setShowPassModal(true)}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 px-5 text-sm font-bold text-white shadow-[0_0_25px_rgba(14,165,233,0.4)] transition hover:brightness-110"
+              >
+                <Swords className="size-4 text-amber-300" />
+                Unlock Compete with Rookie Pass
+              </button>
+              <button
+                type="button"
+                onClick={() => router.push('/home')}
+                className="inline-flex h-10 w-full items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] px-5 text-sm font-medium text-slate-300 transition hover:bg-white/[0.08]"
+              >
+                Back to Home
+              </button>
+            </div>
+          </div>
+        </main>
+
+        <RookiePassModal
+          isOpen={showPassModal}
+          onClose={() => setShowPassModal(false)}
+          feature="compete"
+          triggerSource="compete_page_gate"
+          title="Unlock Compete 1v1 Battles"
+          description="Battle opponents 1-on-1 in real time, earn Rookie Coins, and climb the leaderboard with Rookie Pass."
+          onSuccess={() => {
+            bustPassCache();
+            bustTierCache();
+            setShowPassModal(false);
+            void refreshTier(true);
+          }}
+        />
+        <Toaster />
+      </div>
+    );
+  }
 
   return (
     <div className="relative min-h-svh w-full flex flex-col bg-[#050914] text-white overflow-x-hidden">
@@ -722,6 +834,20 @@ function CompeteInner() {
           />
         )}
       </main>
+      <RookiePassModal
+        isOpen={showPassModal}
+        onClose={() => setShowPassModal(false)}
+        feature="compete"
+        triggerSource="compete_page_gate"
+        title="Unlock Compete 1v1 Battles"
+        description="Battle opponents 1-on-1 in real time, earn Rookie Coins, and climb the leaderboard with Rookie Pass."
+        onSuccess={() => {
+          bustPassCache();
+          bustTierCache();
+          setShowPassModal(false);
+          void refreshTier(true);
+        }}
+      />
       <Toaster />
     </div>
   );

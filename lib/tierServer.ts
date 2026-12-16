@@ -9,8 +9,9 @@
  *               (consecutive or non-consecutive). Full access while in trial.
  *   - 'free'  : Trial ended (5 active days exhausted and new day started) or
  *               admin-downgraded to free. Unlimited QuestionViewer + AI solutions,
- *               Daily Practice, Adaptive Practice, Compete; locks Similar Questions,
- *               Custom Tests, Mock Tests (completely), JEE Advanced, and Revision.
+ *               Daily Practice, Adaptive Practice; locks Compete, Your Weakness &
+ *               Insights, Similar Questions, Custom Tests, Mock Tests (completely),
+ *               JEE Advanced, and Revision.
  */
 
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js'

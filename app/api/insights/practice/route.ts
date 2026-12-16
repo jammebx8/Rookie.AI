@@ -3,6 +3,7 @@ import { createClient } from '@supabase/supabase-js';
 import {
   getSupabaseAdminClient,
   getSupabaseAuthClient,
+  resolveUserTierServer,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
 } from '@/lib/tierServer';
@@ -68,6 +69,14 @@ export async function GET(req: NextRequest) {
       global: { headers: { Authorization: `Bearer ${token}` } },
     });
     const db = getSupabaseAdminClient() ?? userScopedClient;
+
+    const tierState = await resolveUserTierServer(db, user);
+    if (!tierState.hasFullAccess) {
+      return NextResponse.json(
+        { error: 'Rookie Pass required for Weakness Practice.', locked: true },
+        { status: 403 }
+      );
+    }
 
     const chapter = req.nextUrl.searchParams.get('chapter')?.trim() || '';
     const subject = req.nextUrl.searchParams.get('subject')?.trim() || '';

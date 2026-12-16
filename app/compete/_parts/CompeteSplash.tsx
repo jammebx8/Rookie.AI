@@ -212,7 +212,33 @@ export function CompeteSplash({
           <ChevronRight className="size-5 transition group-hover:translate-x-1" />
         </button>
 
- ///challenge link button component removed/////////////////////////////
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
  
       </motion.div>

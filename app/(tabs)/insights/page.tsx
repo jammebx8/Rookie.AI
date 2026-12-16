@@ -8,6 +8,7 @@ import {
   ArrowRight,
   BrainCircuit,
   Gauge,
+  Lock,
   RefreshCw,
   Sparkles,
   Target,
@@ -30,8 +31,11 @@ import {
   Skeleton,
   Tag,
 } from '@/components/rookie/ui';
+import RookiePassModal from '@/components/rookie/RookiePassModal';
 import { supabase } from '@/public/src/utils/supabase';
 import { track } from '@/lib/analytics';
+import { bustPassCache } from '@/lib/rookiePass';
+import { bustTierCache, fetchUserTier, useUserTier } from '@/lib/userTier';
 import type {
   MistakePattern,
   StudentInsightsResponse,
@@ -51,14 +55,26 @@ function mistakeTone(
 
 export default function InsightsPage() {
   const router = useRouter();
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier();
   const [data, setData] = useState<StudentInsightsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [locked, setLocked] = useState(false);
+  const [showPassModal, setShowPassModal] = useState(false);
   const [subjectFilter, setSubjectFilter] =
     useState<(typeof SUBJECT_FILTERS)[number]>('All');
   const [statusFilter, setStatusFilter] = useState<'all' | 'weak' | 'mastered'>('all');
 
   const fetchInsights = useCallback(async (isRefresh = false) => {
+    if (!tierLoaded) return;
+    if (!hasFullAccess) {
+      setLocked(true);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+
+    setLocked(false);
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
 
@@ -74,6 +90,11 @@ export default function InsightsPage() {
         headers: { Authorization: `Bearer ${session.access_token}` },
         cache: 'no-store',
       });
+      if (res.status === 403) {
+        setLocked(true);
+        void refreshTier(true);
+        return;
+      }
       if (res.ok) {
         const json = (await res.json()) as StudentInsightsResponse;
         setData(json);
@@ -87,7 +108,7 @@ export default function InsightsPage() {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [router]);
+  }, [router, tierLoaded, hasFullAccess, refreshTier]);
 
   useEffect(() => {
     void fetchInsights(false);
@@ -96,12 +117,19 @@ export default function InsightsPage() {
     return () => window.removeEventListener('rookie:attempt-recorded', onUpdate);
   }, [fetchInsights]);
 
-  const startTargetedPractice = (params: {
+  const startTargetedPractice = async (params: {
     chapter: string;
     subject: string;
     topic: string;
     qids?: string[];
   }) => {
+    const tier = await fetchUserTier(true);
+    if (!tier.hasFullAccess) {
+      setLocked(true);
+      setShowPassModal(true);
+      void refreshTier(false);
+      return;
+    }
     const qs = new URLSearchParams({
       chapter: params.chapter,
       subject: params.subject,
@@ -144,12 +172,12 @@ export default function InsightsPage() {
     });
   }, [data, subjectFilter]);
 
-  if (loading) {
+  if (!tierLoaded || loading) {
     return (
       <Page className="pb-10">
         <PageHeader
           title="Performance Insights"
-          sub="Analyzing your attempts, solve times, and wrong-question embeddings…"
+          sub="Analyzing your attempts, solve times, and wrong-question…"
         />
         <Row className="mt-8 md:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
@@ -166,12 +194,59 @@ export default function InsightsPage() {
     );
   }
 
+  if (locked || !hasFullAccess) {
+    return (
+      <Page className="pb-10">
+        <PageHeader
+          title="Performance Insights"
+          sub="Attempt-quality tracking, mistake patterns, and topic-level mastery."
+        />
+        <Card className="mt-8">
+          <div className="flex flex-wrap items-center gap-2">
+            <Tag tone="warning">Rookie Pass Required</Tag>
+            <Tag tone="blue">Paid &amp; Trial Exclusive</Tag>
+          </div>
+          <h2 className="mt-4 text-title font-semibold tracking-[-0.02em] text-foreground">
+            Unlock Your Weakness &amp; Performance Insights
+          </h2>
+          <Meta className="mt-1.5 block max-w-prose">
+            Your 5 active trial days are complete. Upgrade to Rookie Pass to unlock embedding-based mistake pattern recognition, syllabus topic mastery, and targeted weakness drills.
+          </Meta>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button className="h-11 rounded-control px-6" onClick={() => setShowPassModal(true)}>
+              <Lock className="size-4" /> Unlock Weakness Insights
+            </Button>
+            <Button variant="ghost" className="h-11 rounded-control px-4" onClick={() => router.push('/home')}>
+              Back to Home
+            </Button>
+          </div>
+        </Card>
+
+        <RookiePassModal
+          isOpen={showPassModal}
+          onClose={() => setShowPassModal(false)}
+          feature="insights"
+          triggerSource="insights_page_gate"
+          title="Unlock Your Weakness & Performance Insights"
+          description="Pinpoint weak syllabus topics, analyze recurring mistake patterns, and drill targeted PYQs with Rookie Pass."
+          onSuccess={() => {
+            bustPassCache();
+            bustTierCache();
+            setLocked(false);
+            setShowPassModal(false);
+            void refreshTier(true).then(() => void fetchInsights(true));
+          }}
+        />
+      </Page>
+    );
+  }
+
   if (!data || data.summary.totalAttempts === 0) {
     return (
       <Page className="pb-10">
         <PageHeader
           title="Performance Insights"
-          sub="Attempt-quality tracking, embedding mistake patterns, and topic-level mastery."
+          sub="Attempt-quality tracking, mistake patterns, and topic-level mastery."
         />
         <div className="mt-8">
           <EmptyState
@@ -261,12 +336,7 @@ export default function InsightsPage() {
           text="Confidence-weighted mastery across attempted JEE syllabus topics."
           value={`${summary.overallMasteryPct}%`}
         >
-          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary"
-              style={{ width: `${summary.overallMasteryPct}%` }}
-            />
-          </div>
+          <Bar value={summary.overallMasteryPct} className="h-2 bg-fg/15" />
         </Metric>
 
         <Metric
@@ -490,7 +560,7 @@ export default function InsightsPage() {
                     </div>
 
                     <div className="flex items-center gap-3 sm:w-56 sm:shrink-0">
-                      <Bar value={topic.masteryPct} tone={barTone} className="flex-1" />
+                      <Bar value={topic.masteryPct} tone={barTone} className="h-2 flex-1 bg-fg/15" />
                       <Button
                         size="sm"
                         variant={topic.status === 'weak' ? 'default' : 'secondary'}
@@ -567,6 +637,22 @@ export default function InsightsPage() {
           </Card>
         </Section>
       )}
+
+      <RookiePassModal
+        isOpen={showPassModal}
+        onClose={() => setShowPassModal(false)}
+        feature="insights"
+        triggerSource="insights_page_gate"
+        title="Unlock Your Weakness & Performance Insights"
+        description="Pinpoint weak syllabus topics, analyze recurring mistake patterns, and drill targeted PYQs with Rookie Pass."
+        onSuccess={() => {
+          bustPassCache();
+          bustTierCache();
+          setLocked(false);
+          setShowPassModal(false);
+          void refreshTier(true).then(() => void fetchInsights(true));
+        }}
+      />
     </Page>
   );
 }

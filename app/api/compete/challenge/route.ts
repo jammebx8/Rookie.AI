@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import {
   getSupabaseAdminClient,
   getSupabaseAuthClient,
+  resolveUserTierServer,
 } from '@/lib/tierServer';
 import {
   CURATED_COMPETE_QUESTIONS,
@@ -128,24 +129,33 @@ export async function POST(req: NextRequest) {
     const admin = getSupabaseAdminClient();
     const authClient = getSupabaseAuthClient();
 
-    let creatorId = 'guest';
-    let creatorName = 'A friend';
-    let creatorAvatar: string | null = null;
-    let creatorCoins = 0;
-
-    if (token) {
-      const { data } = await authClient.auth.getUser(token);
-      if (data.user) {
-        creatorId = data.user.id;
-        creatorName =
-          data.user.user_metadata?.full_name ||
-          data.user.user_metadata?.name ||
-          data.user.email?.split('@')[0] ||
-          'A friend';
-        creatorAvatar =
-          data.user.user_metadata?.avatar_url || data.user.user_metadata?.picture || null;
-      }
+    if (!token) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+
+    const { data } = await authClient.auth.getUser(token);
+    if (!data.user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const db = admin ?? authClient;
+    const tierState = await resolveUserTierServer(db, data.user);
+    if (!tierState.hasFullAccess) {
+      return NextResponse.json(
+        { error: 'Rookie Pass required for Compete.', locked: true },
+        { status: 403 }
+      );
+    }
+
+    const creatorId = data.user.id;
+    let creatorName =
+      data.user.user_metadata?.full_name ||
+      data.user.user_metadata?.name ||
+      data.user.email?.split('@')[0] ||
+      'A friend';
+    let creatorAvatar: string | null =
+      data.user.user_metadata?.avatar_url || data.user.user_metadata?.picture || null;
+    let creatorCoins = 0;
 
     const body = (await req.json().catch(() => ({}))) as {
       creatorName?: string;
@@ -159,9 +169,7 @@ export async function POST(req: NextRequest) {
     if (typeof body.creatorCoins === 'number') creatorCoins = body.creatorCoins;
     const creatorElo = typeof body.creatorElo === 'number' ? body.creatorElo : 1200;
 
-    const db = admin ?? authClient;
-
-    if (creatorId !== 'guest' && admin) {
+    if (admin) {
       const { data: uRow } = await admin
         .from('users')
         .select('name, avatar_url, rookieCoinsEarned')

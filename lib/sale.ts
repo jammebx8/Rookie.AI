@@ -22,7 +22,7 @@ export const sale = {
   endsAt: '2026-11-17T23:59:59+05:30',
   perks: [
     '5-day full trial, then unlimited PYQs & AI solutions',
-    'Similar Questions & Forgetting Curve Revision',
+    'Your Weakness Insights, Compete 1v1 & Smart Revision',
     'Unlimited PYQ Mock Shifts, Custom Tests & JEE Advanced',
   ],
 };

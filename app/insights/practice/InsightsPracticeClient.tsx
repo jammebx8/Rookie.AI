@@ -12,6 +12,7 @@ import {
   Coins,
   Layers,
   Loader2,
+  Lock,
   Target,
   Zap,
 } from 'lucide-react';
@@ -24,14 +25,16 @@ import { updateAbilityVector } from '@/lib/recommendation';
 import { autoBookmarkWrong } from '@/lib/adaptivePractice';
 import { track } from '@/lib/analytics';
 import { competeAudio } from '@/lib/competeAudio';
-import { recordTrialActiveDay } from '@/lib/userTier';
+import { bustPassCache } from '@/lib/rookiePass';
+import { bustTierCache, recordTrialActiveDay, useUserTier } from '@/lib/userTier';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
 import { getOrGenerateBuddySolution } from '@/lib/buddySolutions';
 import { AI_BUDDIES, type Question } from '@/app/QuestionViewer/QuestionViewerClient';
 import { shortTopicLabel } from '@/lib/jeeSyllabus';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card, EmptyState, OmrOption, Skeleton, Tag } from '@/components/rookie/ui';
+import { Card, EmptyState, Meta, OmrOption, Skeleton, Tag } from '@/components/rookie/ui';
+import RookiePassModal from '@/components/rookie/RookiePassModal';
 import { useIsDark } from '@/components/rookie/theme';
 import { cn } from '@/lib/utils';
 
@@ -48,8 +51,11 @@ export default function InsightsPracticeClient() {
   const topic = sp.get('topic') || '';
   const qids = sp.get('qids') || '';
 
+  const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier();
   const [questions, setQuestions] = useState<Question[]>([]);
   const [loading, setLoading] = useState(true);
+  const [locked, setLocked] = useState(false);
+  const [showPassModal, setShowPassModal] = useState(false);
   const [idx, setIdx] = useState(0);
 
   const [selectedOption, setSelectedOption] = useState<string | null>(null);
@@ -80,6 +86,14 @@ export default function InsightsPracticeClient() {
   const buddy = AI_BUDDIES[buddyId] ?? AI_BUDDIES['4'];
 
   const loadQuestions = useCallback(async () => {
+    if (!tierLoaded) return;
+    if (!hasFullAccess) {
+      setLocked(true);
+      setLoading(false);
+      return;
+    }
+
+    setLocked(false);
     setLoading(true);
     try {
       const {
@@ -108,6 +122,12 @@ export default function InsightsPracticeClient() {
         setCoins(userRow.data.rookieCoinsEarned);
       }
 
+      if (res.status === 403) {
+        setLocked(true);
+        void refreshTier(true);
+        return;
+      }
+
       if (res.ok) {
         const json = (await res.json()) as { questions: Question[] };
         setQuestions(json.questions || []);
@@ -121,7 +141,7 @@ export default function InsightsPracticeClient() {
     } finally {
       setLoading(false);
     }
-  }, [chapter, subject, topic, qids, router]);
+  }, [chapter, subject, topic, qids, router, tierLoaded, hasFullAccess, refreshTier]);
 
   useEffect(() => {
     void loadQuestions();
@@ -284,7 +304,7 @@ export default function InsightsPracticeClient() {
 
   const headingTopic = topic ? shortTopicLabel(topic) : chapter || 'Weakness Drill';
 
-  if (loading) {
+  if (!tierLoaded || loading) {
     return (
       <div className="mx-auto w-full max-w-focus px-4 pt-20 pb-28">
         <Skeleton className="h-7 w-56" />
@@ -297,6 +317,51 @@ export default function InsightsPracticeClient() {
             ))}
           </div>
         </Card>
+      </div>
+    );
+  }
+
+  if (locked || !hasFullAccess) {
+    return (
+      <div className="mx-auto max-w-focus px-4 py-10">
+        <Button variant="ghost" className="-ml-2 h-9 rounded-control px-2.5 text-muted-foreground" onClick={() => router.push('/home')}>
+          <ChevronLeft className="size-4" /> Home
+        </Button>
+        <Card className="mt-6">
+          <div className="flex flex-wrap items-center gap-2">
+            <Tag tone="warning">Rookie Pass Required</Tag>
+            <Tag tone="blue">Paid &amp; Trial Exclusive</Tag>
+          </div>
+          <h1 className="mt-4 text-title font-semibold tracking-[-0.02em] text-foreground">
+            Unlock Targeted Weakness Practice
+          </h1>
+          <Meta className="mt-1.5 block">
+            Your 5 active trial days are complete. Upgrade to Rookie Pass to drill targeted PYQs for your weak syllabus topics.
+          </Meta>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button className="h-11 rounded-control px-6" onClick={() => setShowPassModal(true)}>
+              <Lock className="size-4" /> Unlock Weakness Practice
+            </Button>
+            <Button variant="ghost" className="h-11 rounded-control px-4" onClick={() => router.push('/home')}>
+              Back to Home
+            </Button>
+          </div>
+        </Card>
+        <RookiePassModal
+          isOpen={showPassModal}
+          onClose={() => setShowPassModal(false)}
+          feature="insights"
+          triggerSource="insights_practice_gate"
+          title="Unlock Targeted Weakness Practice"
+          description="Drill curated PYQs mapped to your weakest JEE sub-topics with Rookie Pass."
+          onSuccess={() => {
+            bustPassCache();
+            bustTierCache();
+            setLocked(false);
+            setShowPassModal(false);
+            void refreshTier(true).then(() => void loadQuestions());
+          }}
+        />
       </div>
     );
   }
@@ -394,7 +459,7 @@ export default function InsightsPracticeClient() {
             <Coins className="size-4 text-muted-foreground" /> {coins}
           </span>
         </div>
-        <div className="h-[3px] bg-foreground/[.06]">
+        <div className="h-[3px] bg-foreground/15">
           <motion.div
             className="h-full bg-primary"
             initial={{ width: 0 }}
