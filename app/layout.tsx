@@ -92,7 +92,12 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <head />
+      <head>
+        {/* Marks "JS is running" before first paint. Landing reveal CSS
+            (landing.css) only pre-hides content when this class exists, so a
+            blocked/failed script bundle can never leave a blank page. */}
+        <script dangerouslySetInnerHTML={{ __html: "document.documentElement.classList.add('rk-js')" }} />
+      </head>
       <body className="antialiased bg-[var(--background)] text-[var(--foreground)]">
         <PwaProvider>
           <FirebaseClientInit />

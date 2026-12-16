@@ -19,13 +19,29 @@ export function useLandingMotion(root: React.RefObject<HTMLElement | null>, key:
   useIsoLayoutEffect(() => {
     const el = root.current;
     if (!el) return;
+
+    /** Force every reveal target visible — used when GSAP errors or a
+     *  reveal never fires, so content can never stay hidden. */
+    let motionStarted = false;
+    const forceVisible = () => {
+      if (motionStarted) return;
+      el.querySelectorAll<HTMLElement>('.rk-rise, [data-reveal]').forEach((n) => {
+        n.style.visibility = 'visible';
+      });
+    };
+
+    // Failsafe: if anything below throws or a ScrollTrigger never fires,
+    // un-hide everything shortly after mount.
+    const failsafe = window.setTimeout(forceVisible, 3000);
+
     const mm = gsap.matchMedia();
+    try {
+      mm.add(MOTION_REDUCED, () => {
+        gsap.set(el.querySelectorAll('.rk-rise, [data-reveal]'), { autoAlpha: 1 });
+      });
 
-    mm.add(MOTION_REDUCED, () => {
-      gsap.set(el.querySelectorAll('.rk-rise, [data-reveal]'), { autoAlpha: 1 });
-    });
-
-    mm.add(MOTION_OK, () => {
+      mm.add(MOTION_OK, () => {
+      motionStarted = true;
       const q = gsap.utils.selector(el);
 
       /* Hero intro */
@@ -66,14 +82,21 @@ export function useLandingMotion(root: React.RefObject<HTMLElement | null>, key:
       });
 
       return () => cleanups.forEach(c => c());
-    });
+      });
+    } catch {
+      forceVisible();
+    }
 
     // Fonts/images can shift layout after first paint.
     const refresh = () => ScrollTrigger.refresh();
     window.addEventListener('load', refresh);
     document.fonts?.ready.then(refresh).catch(() => {});
 
-    return () => { window.removeEventListener('load', refresh); mm.revert(); };
+    return () => {
+      window.clearTimeout(failsafe);
+      window.removeEventListener('load', refresh);
+      mm.revert();
+    };
   }, [key]);
 }
 

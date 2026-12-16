@@ -200,7 +200,6 @@ export default function OnboardingPage() {
   const [selectionError, setSelectionError] = useState(false);
   const [formError, setFormError]           = useState('');
   const [authLoading, setAuthLoading]       = useState(false);
-  const [checkingSession, setCheckingSession] = useState(true);
   const [challengeInfo, setChallengeInfo]   = useState<{ id: string; creatorName?: string } | null>(null);
 
   // profile-completion step
@@ -334,7 +333,6 @@ export default function OnboardingPage() {
       const { data: inserted, error: insertError } = await supabase.from('users').insert([newUser]).select().single();
       if (insertError || !inserted) {
         setFormError('We couldn’t create your account. Please try again.');
-        setCheckingSession(false);
         return;
       }
 
@@ -345,13 +343,11 @@ export default function OnboardingPage() {
         setcl(inserted.cl || pc || '');
         setExam(inserted.exam || pe || '');
         setStep('profile');
-        setCheckingSession(false);
       } else {
         finish(inserted);
       }
     } catch {
       setFormError('Sign-in didn’t complete. Please try again.');
-      setCheckingSession(false);
     } finally {
       setAuthLoading(false);
     }
@@ -380,23 +376,12 @@ export default function OnboardingPage() {
       }
     } catch {}
 
-    const urlSearch = typeof window !== 'undefined' ? window.location.search : '';
-    const urlHash = typeof window !== 'undefined' ? window.location.hash : '';
-    const hasOAuthReturn =
-      urlSearch.includes('code=') ||
-      urlHash.includes('access_token=') ||
-      urlSearch.includes('error=');
-
     supabase.auth.getSession().then(async ({ data: { session } }) => {
       if (cancelled) return;
       if (session?.user) {
         await handleGoogleSignIn(session.user);
-      } else if (!hasOAuthReturn) {
-        setCheckingSession(false);
       }
-    }).catch(() => {
-      if (!cancelled) setCheckingSession(false);
-    });
+    }).catch(() => {});
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (cancelled) return;
@@ -405,9 +390,6 @@ export default function OnboardingPage() {
       } else if (event === 'SIGNED_OUT') {
         localStorage.removeItem('@user');
         localStorage.removeItem('@user_onboarded');
-        setCheckingSession(false);
-      } else if (event === 'INITIAL_SESSION' && !session?.user) {
-        setCheckingSession(false);
       }
     });
 
@@ -494,31 +476,10 @@ export default function OnboardingPage() {
     );
   }
 
-  // ── Checking session (prevent login flash for already logged-in users) ──
-  if (checkingSession) {
-    return (
-      <div
-        className="rk"
-        data-theme={theme}
-        ref={rootRef}
-        style={{
-          minHeight: '100svh',
-          display: 'grid',
-          placeItems: 'center',
-        }}
-      >
-        <div className="flex flex-col items-center gap-3 text-center">
-          <div className="rk-spin" style={{ width: 22, height: 22 }} aria-hidden="true" />
-          <p className="text-[13px] opacity-70">Opening Rookie…</p>
-        </div>
-      </div>
-    );
-  }
-
   // ── Landing ─────────────────────────────────────────────────────────────
   return (
     <div className="rk" data-theme={theme} ref={rootRef}>
-      <noscript><style>{'.rk .rk-rise, .rk [data-reveal] { visibility: visible !important; }'}</style></noscript>
+      <noscript><style>{'html:not(.rk-js) .rk .rk-rise, html:not(.rk-js) .rk [data-reveal] { visibility: visible !important; }'}</style></noscript>
       <header className="rk-nav">
         <div className="rk-wrap rk-nav-in">
           <a href="#top" className="rk-brand" aria-label="Rookie home">

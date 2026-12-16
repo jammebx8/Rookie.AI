@@ -352,9 +352,10 @@
 .rk-profile .rk-btn-block { margin-top: 28px; }
 
 /* ── Entrance motion ────────────────────────────────────────── */
-/* GSAP (app/_landing/motion.tsx) fades these in; hidden until it runs.
-   A <noscript> style in page.tsx un-hides them when JS is off. */
-.rk .rk-rise, .rk [data-reveal] { visibility: hidden; }
+/* GSAP (app/_landing/motion.tsx) fades these in; hidden only when JS is
+   actually running (layout.tsx adds .rk-js to <html> inline). If scripts
+   never execute, content stays visible — no blank page, ever. */
+html.rk-js .rk .rk-rise, html.rk-js .rk [data-reveal] { visibility: hidden; }
 
 @media (prefers-reduced-motion: reduce) {
   .rk *, .rk *::before, .rk *::after { animation: none !important; transition: none !important; }
