@@ -3,7 +3,7 @@ import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  Bookmark, BookOpen, BrainCircuit, ClipboardCheck, Coins, Flame, House, LogOut, Moon, PanelLeftClose, PanelLeftOpen,
+  Bookmark, BookOpen, ClipboardCheck, Coins, Flame, House, LogOut, Moon, PanelLeftClose, PanelLeftOpen,
   Sun, Trophy, UserRound,
 } from 'lucide-react';
 import {
@@ -28,12 +28,11 @@ export type ShellUser = { name?: string | null; email?: string | null; avatar_ur
 const NAV = [
   { label: 'Home', href: '/home', icon: House, match: ['/home'] },
   { label: 'Practice', href: '/explore', icon: BookOpen, match: ['/explore', '/chapterpage'] },
-  { label: 'Insights', href: '/insights', icon: BrainCircuit, match: ['/insights', '/revision'] },
   { label: 'Tests', href: '/tests', icon: ClipboardCheck, match: ['/tests'] },
   { label: 'Bookmarks', href: '/bookmark', icon: Bookmark, match: ['/bookmark'] },
   { label: 'Leaderboard', href: '/leaderboard', icon: Trophy, match: ['/leaderboard'] },
 ];
-const MOBILE_NAV = NAV.filter(n => n.href !== '/insights');
+const MOBILE_NAV = NAV;
 const isActive = (path: string, match: string[]) => match.some(m => path === m || path.startsWith(m + '/'));
 
 function Tip({ label, children, side = 'right' }: { label: string; children: React.ReactElement; side?: 'right' | 'bottom' | 'top' }) {

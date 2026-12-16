@@ -39,7 +39,7 @@ export interface MistakePattern {
   id: string;
   title: string;
   mistakeType:
-    | 'Impulsive Guessing (<6s)'
+    | 'Impulsive Guessing'
     | 'Core Concept Gap'
     | 'Calculation / Method Drift'
     | 'Multi-Concept Trap'
@@ -252,18 +252,18 @@ function buildTopicWeaknessReason(t: {
   avgTimeSec: number;
 }): string {
   if (t.guessedWrong > t.genuineWrong && t.guessedWrong >= 1) {
-    return `${t.guessedWrong} rushed guess${t.guessedWrong === 1 ? '' : 'es'} under 6s — solve slowly with steps`;
+    return `${t.guessedWrong} rushed attempt${t.guessedWrong === 1 ? '' : 's'} — slow down and write the steps`;
   }
   if (t.genuineWrong >= 2 && t.genuineCorrect === 0) {
-    return `0/${t.genuineWrong} solved correctly when genuinely attempted — core concept gap`;
+    return `0/${t.genuineWrong} solved correctly when properly attempted — core concept gap`;
   }
   if (t.genuineWrong >= 1 && t.avgTimeSec >= 90) {
     return `High solve time (${t.avgTimeSec}s avg) with ${t.genuineWrong} miss${t.genuineWrong === 1 ? '' : 'es'} — method/calculation friction`;
   }
   if (t.genuineWrong >= 1) {
-    return `${t.genuineWrong} genuine miss${t.genuineWrong === 1 ? '' : 'es'} detected — needs targeted PYQ drills`;
+    return `${t.genuineWrong} repeated miss${t.genuineWrong === 1 ? '' : 'es'} — needs targeted PYQ drills`;
   }
-  return 'Needs more genuine solves to lock in mastery';
+  return 'Needs more solved questions to lock in mastery';
 }
 
 /**
@@ -375,8 +375,8 @@ function buildMistakePatterns(wrongAttempts: EnrichedAttempt[]): MistakePattern[
     let actionTip = '';
 
     if (guessedWrongCount >= Math.ceil(items.length * 0.6) && guessedWrongCount >= 1) {
-      mistakeType = 'Impulsive Guessing (<6s)';
-      diagnosis = `You answered ${guessedWrongCount} of ${items.length} ${shortT} questions in under 6 seconds (avg ${avgTimeSec}s). Guessing without writing the first relation is causing avoidable -1 penalties.`;
+      mistakeType = 'Impulsive Guessing';
+      diagnosis = `You answered ${guessedWrongCount} of ${items.length} ${shortT} questions in a rush (avg ${avgTimeSec}s). Marking options without writing the first relation is causing avoidable -1 penalties.`;
       actionTip = `Take at least 20–30s on ${dominant.chapter} to write the governing equation before picking an option.`;
     } else if (avgTimeSec >= 75 && (avgCrowdAccuracyPct === null || avgCrowdAccuracyPct >= 40)) {
       mistakeType = 'Calculation / Method Drift';
@@ -385,7 +385,7 @@ function buildMistakePatterns(wrongAttempts: EnrichedAttempt[]): MistakePattern[
     } else if (avgCrowdAccuracyPct !== null && avgCrowdAccuracyPct >= 48) {
       mistakeType = 'Core Concept Gap';
       diagnosis = `You missed ${items.length} standard ${shortT} question${items.length === 1 ? '' : 's'} that ${avgCrowdAccuracyPct}% of JEE aspirants solve correctly. There is a foundational gap in the core rule or formula here.`;
-      actionTip = `Review the Concept Card for ${shortT} and solve 5 foundational PYQs before moving to mixed mocks.`;
+      actionTip = `Revise the core rule for ${shortT} and solve 5 foundational PYQs before moving to mixed mocks.`;
     } else if (avgCrowdAccuracyPct !== null && avgCrowdAccuracyPct < 36) {
       mistakeType = 'Multi-Concept Trap';
       diagnosis = `These ${shortT} questions are high-difficulty PYQs (only ${avgCrowdAccuracyPct}% crowd accuracy) that combine ${dominant.chapter} with edge constraints or secondary laws.`;
@@ -393,7 +393,7 @@ function buildMistakePatterns(wrongAttempts: EnrichedAttempt[]): MistakePattern[
     } else {
       mistakeType = 'Application & Edge-Case Slip';
       diagnosis = `Across ${items.length} similar mistake${items.length === 1 ? '' : 's'} in ${dominant.chapter}, you keep missing problems centered on ${shortT} (avg ${avgTimeSec}s).`;
-      actionTip = `Target ${shortT} directly with 5 focused PYQs and read the Concept Card after any miss.`;
+      actionTip = `Target ${shortT} directly with 5 focused PYQs and re-read the full solution after any miss.`;
     }
 
     const whatYouGetWrong =
@@ -452,7 +452,7 @@ export function buildStudentInsights(attempts: EnrichedAttempt[]): StudentInsigh
         weakTopicsCount: 0,
         masteredTopicsCount: 0,
         patternsDetectedCount: 0,
-        headlineInsight: 'Solve at least 3–5 PYQs to unlock guess vs genuine tracking and mistake pattern analysis.',
+        headlineInsight: 'Solve at least 3–5 PYQs to unlock attempt-quality tracking and mistake pattern analysis.',
       },
       patterns: [],
       weakTopics: [],
@@ -670,14 +670,14 @@ export function buildStudentInsights(attempts: EnrichedAttempt[]): StudentInsigh
   if (patterns.length > 0 && weakTopics.length > 0) {
     const topPat = patterns[0];
     if (guessRatePct >= 30 && guessedWrong >= 2) {
-      headlineInsight = `${guessRatePct}% of your attempts were under 6s (guessed), with only ${guessAccuracyPct}% accuracy — slowing down will boost your score immediately. Top gap: ${topPat.chapter} (${topPat.shortTopic}).`;
+      headlineInsight = `${guessRatePct}% of your attempts were rushed, with only ${guessAccuracyPct}% accuracy — slowing down will boost your score immediately. Top gap: ${topPat.chapter} (${topPat.shortTopic}).`;
     } else {
       headlineInsight = `Main mistake cluster: ${topPat.chapter} → ${topPat.shortTopic} (${topPat.mistakeType}). Genuine accuracy is ${genuineAccuracyPct}% across ${genuineAttempts} real solves.`;
     }
   } else if (genuineAttempts > 0) {
     headlineInsight = `Strong control: ${genuineAccuracyPct}% genuine accuracy across ${genuineAttempts} solves with ${masteredTopicsCount} topic${masteredTopicsCount === 1 ? '' : 's'} mastered.`;
   } else {
-    headlineInsight = `${guessedAttempts} quick guesses detected (<6s). Spend ≥6s solving step-by-step to unlock genuine mastery insights.`;
+    headlineInsight = `${guessedAttempts} rushed attempts detected. Solve step-by-step to unlock full mastery insights.`;
   }
 
   const recentMistakes = wrongList

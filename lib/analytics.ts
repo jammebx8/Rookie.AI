@@ -45,6 +45,12 @@ export type EventName =
   | 'revision_started'
   | 'revision_completed'
   | 'revision_question_answered'
+  | 'insights_page_viewed'
+  | 'insights_cta_clicked'
+  | 'insights_drill_started'
+  | 'insights_filter_used'
+  | 'insights_refreshed'
+  | 'insights_question_answered'
   | 'compete_button_clicked'
   | 'compete_matchmaking_started'
   | 'compete_match_made'
@@ -75,6 +81,7 @@ export type Feature =
   | 'landing'
   | 'compete'
   | 'revision'
+  | 'insights'
 
 export interface TrackPayload {
   question_id?:  string
@@ -198,6 +205,8 @@ export function normalizePageGroup(rawPath: string, search = ''): string {
   if (path.startsWith('/tests/')) return 'Test Engine (/tests/[id])'
   if (path.startsWith('/compete')) return 'Compete 1v1 (/compete)'
   if (path.startsWith('/bookmark')) return 'Bookmarks (/bookmark)'
+  if (path.startsWith('/insights/practice')) return 'Insights Practice (/insights/practice)'
+  if (path.startsWith('/insights')) return 'Insights (/insights)'
   if (path.startsWith('/leaderboard')) return 'Leaderboard (/leaderboard)'
   if (path.startsWith('/profile')) return 'Profile (/profile)'
   if (path.startsWith('/design-system')) return 'Design System (/design-system)'

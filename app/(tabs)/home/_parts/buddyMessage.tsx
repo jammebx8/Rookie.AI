@@ -18,7 +18,7 @@ const BUDDY_MESSAGES: Record<string, {
       (name) => `${name ? `${name}, ` : ''}poora syllabus ek saath sochoge toh paper ke pehle hi thak jaoge. Aaj ke 5 PYQs lagao—har question mein bas yeh check karo ki first step sahi likh pa rahe ho ya nahi.`,
       (name) => `${name ? `${name} bhai, ` : ''}99 percentile aur 90 percentile mein fark intelligence ka kam, daily error-checking ka zyada hota hai. Chalo aaj ke 5 sawaal clean tareeke se solve karte hain.`,
       () => `Notes padh ke lagta hai sab aata hai, asli test tab hota hai jab timer chalta hai. Aaj ke 5 PYQs bina guess kiye attempt karo—concept jahan atak raha hai turant pakda jayega.`,
-      (name) => `${name ? `${name}, ` : ''}negative marking tab hoti hai jab half-confidence mein option tick karte ho. Aaj 5 questions solve karo, aur jo nahi aaye uska concept card padh ke aage badho.`,
+      (name) => `${name ? `${name}, ` : ''}negative marking tab hoti hai jab half-confidence mein option tick karte ho. Aaj 5 questions solve karo, aur jo nahi aaye uska solution dekh ke aage badho.`,
     ],
     inProgress: [
       (name, count) => `${name ? `${name}, ` : ''}${count} ho gaye. Jo galat hua usko skip mat karna—dekho calculation slip thi ya formula hi click nahi hua.`,
@@ -56,7 +56,7 @@ const BUDDY_MESSAGES: Record<string, {
     ],
     inProgress: [
       (_, count) => `${count} solved so far. Keep your rough work structured—it cuts calculation errors in half.`,
-      (_, count) => `Good composure through ${count} questions. Analyze any wrong pick immediately from the concept card.`,
+      (_, count) => `Good composure through ${count} questions. Revisit the full solution right after any wrong pick.`,
       (_, count) => `${count} done. Finish the set without rushing the final options.`,
     ],
     completed: [
@@ -66,14 +66,14 @@ const BUDDY_MESSAGES: Record<string, {
   },
   '4': { // Ritu (default) — relatable, serious JEE peer with human warmth, no cringe fluff
     notStarted: [
-      (name) => `${name ? `${name}, ` : ''}aaj bas 5 solid PYQs solve karte hain. Bina soche guess mat karna—agar atak jao toh solution aur concept card dekh ke next pe badhna.`,
+      (name) => `${name ? `${name}, ` : ''}aaj bas 5 solid PYQs solve karte hain. Bina soche option mat tick karna—agar atak jao toh solution dekh ke next pe badhna.`,
       () => `Roz ke 5-10 genuine PYQs mahine bhar mein 250+ real exam questions ban jaate hain. Chalo aaj ka set start karte hain.`,
       (name) => `Hey${name ? ` ${name}` : ''}, agar kisi chapter mein confidence low lag raha hai toh aaj ke 5 questions se start lo—ek baar flow banta hai toh darr kam hota hai.`,
       () => `Aaj ka goal simple hai: 5 questions, genuine attempt, aur jo galat ho uska core concept samajhna. Let's start.`,
     ],
     inProgress: [
       (name, count) => `${name ? `${name}, ` : ''}${count} questions ho gaye! Flow ban gaya hai—bas negative marking avoid karne ke liye har answer verify karke mark karo.`,
-      (_, count) => `${count} solved so far. Jo galat hua uska concept card zaroor dekh lena, taaki exam mein wahi trap na lage.`,
+      (_, count) => `${count} solved so far. Jo galat hua uska solution zaroor dekh lena, taaki exam mein wahi trap na lage.`,
       (_, count) => `Badhiya chal raha hai—${count} done. Set complete karo aur dekhte hain leaderboard pe kitna jump milta hai.`,
     ],
     completed: [

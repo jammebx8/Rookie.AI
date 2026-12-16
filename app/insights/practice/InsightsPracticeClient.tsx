@@ -28,7 +28,6 @@ import { recordTrialActiveDay } from '@/lib/userTier';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
 import { getOrGenerateBuddySolution } from '@/lib/buddySolutions';
 import { AI_BUDDIES, type Question } from '@/app/QuestionViewer/QuestionViewerClient';
-import { WrongConceptCard } from '@/components/rookie/WrongConceptCard';
 import { shortTopicLabel } from '@/lib/jeeSyllabus';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -181,11 +180,7 @@ export default function InsightsPracticeClient() {
     } else {
       competeAudio.playWrong();
       autoBookmarkWrong(currentQ);
-      toast.error(
-        elapsed < 6
-          ? `Answered in ${elapsed}s (<6s flagged as guess). Check the Concept Card below.`
-          : 'Not quite — check the Concept Card below.'
-      );
+      toast.error('Not quite — check the step-by-step solution below.');
     }
 
     void updateStreak();
@@ -527,20 +522,6 @@ export default function InsightsPracticeClient() {
                 )}
               </div>
             </Card>
-
-            {/* ── Concept Card on EVERY wrong attempt ── */}
-            {selectedOption !== null && isCorrect === false && (
-              <WrongConceptCard
-                className="mt-4"
-                questionId={currentQ.question_id}
-                questionText={currentQ.question_text}
-                solution={currentQ.solution}
-                subject={currentQ.subject || subject}
-                chapter={currentQ.chapter || chapter}
-                correctOption={currentQ.correct_option}
-                timeSpentSec={answerTimeSec}
-              />
-            )}
 
             {/* ── Full Solution Card ── */}
             {selectedOption !== null && (

@@ -2,37 +2,26 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  ArrowRight,
-  BrainCircuit,
-  Gauge,
-  Sparkles,
-  Target,
-  Zap,
-} from 'lucide-react';
+import { ArrowRight, BrainCircuit } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import {
-  Bar,
-  Card,
-  CardHead,
-  ListRow,
-  Meta,
-  Section,
-  Skeleton,
-  Tag,
-} from '@/components/rookie/ui';
+import { Bar, Card, CardHead, ListRow, Meta, Section, Skeleton, Tag } from '@/components/rookie/ui';
 import { supabase } from '@/public/src/utils/supabase';
+import { track } from '@/lib/analytics';
 import type { StudentInsightsResponse } from '@/lib/insightsEngine';
 
 /**
- * Replaces the old "Chapters you are forgetting" block on `/home` with
- * AI Mistake Pattern Recognition, Guess (<6s) vs Genuine Solve tracking,
- * Topic-level Mastery & Weaknesses, and a "View Insights" button.
+ * "Your mistake insights" block on `/home` — a calm summary of weak topics
+ * with a single blue "View Insights" CTA. Deep analysis lives on `/insights`.
  */
 export function ForgettingCurveSection() {
   const router = useRouter();
   const [insights, setInsights] = useState<StudentInsightsResponse | null>(null);
   const [loading, setLoading] = useState(true);
+
+  const openInsights = () => {
+    void track('insights_cta_clicked', { feature: 'insights', metadata: { source: 'home' } });
+    router.push('/insights');
+  };
 
   const loadInsights = useCallback(async () => {
     try {
@@ -74,7 +63,7 @@ export function ForgettingCurveSection() {
     return (
       <Section
         title="Your mistake insights"
-        text="Guess vs genuine solve tracking, mistake patterns, and topic-level mastery."
+        text="Mistake patterns and topic-level mastery from your solved PYQs."
       >
         <Card>
           <Skeleton className="h-40 w-full" />
@@ -87,7 +76,7 @@ export function ForgettingCurveSection() {
     return (
       <Section
         title="Your mistake insights"
-        text="Detects guessed vs genuine attempts, mistake patterns, and weak sub-topics."
+        text="Mistake patterns and topic-level mastery from your solved PYQs."
       >
         <Card className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start gap-3">
@@ -99,26 +88,13 @@ export function ForgettingCurveSection() {
                 Insights unlock after your first solved questions
               </p>
               <Meta className="mt-0.5 block">
-                We separate &lt;6s guesses from genuine solves, cluster wrong embeddings, and pinpoint weak topics like Potentiometer or Aldol.
+                We cluster your wrong attempts, spot recurring traps, and pinpoint weak topics like Potentiometer or Aldol.
               </Meta>
             </div>
           </div>
-          <div className="flex shrink-0 flex-wrap gap-2">
-            <Button
-              variant="secondary"
-              className="h-9 rounded-control px-4"
-              onClick={() => router.push('/explore')}
-            >
-              Solve a chapter <ArrowRight className="size-4" />
-            </Button>
-            <Button
-              variant="outline"
-              className="h-9 rounded-control px-4"
-              onClick={() => router.push('/insights')}
-            >
-              View Insights
-            </Button>
-          </div>
+          <Button className="h-9 shrink-0 rounded-control px-4" onClick={openInsights}>
+            View Insights <ArrowRight className="size-4" />
+          </Button>
         </Card>
       </Section>
     );
@@ -129,6 +105,11 @@ export function ForgettingCurveSection() {
   const topPattern = patterns[0] ?? null;
 
   const openTargetedPractice = (chapter: string, topic: string, qids: string[]) => {
+    void track('insights_drill_started', {
+      feature: 'insights',
+      chapter,
+      metadata: { source: 'home', topic },
+    });
     const qs = new URLSearchParams({ chapter, topic });
     if (qids.length > 0) qs.set('qids', qids.slice(0, 8).join(','));
     router.push(`/insights/practice?${qs.toString()}`);
@@ -137,17 +118,7 @@ export function ForgettingCurveSection() {
   return (
     <Section
       title="Your mistake insights"
-      text="Pattern recognition across your genuine solves (≥6s), quick guesses (<6s), and exact JEE syllabus topics."
-      action={
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-9 rounded-control px-3.5"
-          onClick={() => router.push('/insights')}
-        >
-          View Insights <ArrowRight className="size-4" />
-        </Button>
-      }
+      text="Topic-level mastery and recurring mistake patterns from your solved PYQs."
     >
       <Card>
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
@@ -164,33 +135,12 @@ export function ForgettingCurveSection() {
             />
           </div>
 
-          <Button
-            onClick={() => router.push('/insights')}
-            className="h-10 shrink-0 rounded-control px-5"
-          >
+          <Button onClick={openInsights} className="h-10 shrink-0 rounded-control px-5">
             View Insights <ArrowRight className="size-4" />
           </Button>
         </div>
 
-        {/* Quick telemetry strip */}
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          <Tag tone="blue" className="gap-1 tabular-nums">
-            <Target className="size-3" /> Genuine accuracy: {summary.genuineAccuracyPct}% ({summary.genuineAttempts} solves ≥6s)
-          </Tag>
-          <Tag tone={summary.guessRatePct >= 25 ? 'warning' : 'neutral'} className="gap-1 tabular-nums">
-            <Zap className="size-3" /> Guessed (&lt;6s): {summary.guessedAttempts} ({summary.guessRatePct}%)
-          </Tag>
-          <Tag tone="neutral" className="gap-1 tabular-nums">
-            <Gauge className="size-3" /> Mastery: {summary.overallMasteryPct}%
-          </Tag>
-          {topPattern && (
-            <Tag tone="wrong" className="gap-1">
-              <Sparkles className="size-3" /> {topPattern.mistakeType}
-            </Tag>
-          )}
-        </div>
-
-        {/* Clickable weak topics -> direct targeted practice */}
+        {/* Weak topics — one calm row each, clickable to targeted practice */}
         {topWeaknesses.length > 0 ? (
           <div className="mt-5 flex flex-col gap-2">
             {topWeaknesses.map((w) => {
@@ -227,11 +177,6 @@ export function ForgettingCurveSection() {
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-2">
                       <Meta>{w.weaknessReason}</Meta>
-                      {w.guessedWrong > 0 && (
-                        <Tag tone="warning" className="tabular-nums">
-                          {w.guessedWrong} guessed &lt;6s
-                        </Tag>
-                      )}
                     </div>
                   </div>
 
@@ -248,7 +193,7 @@ export function ForgettingCurveSection() {
         ) : (
           <div className="mt-4 rounded-control bg-muted px-4 py-3">
             <Meta>
-              No weak topics flagged yet — keep solving genuine PYQs to track topic-level mastery.
+              No weak topics flagged yet — keep solving PYQs to track topic-level mastery.
             </Meta>
           </div>
         )}

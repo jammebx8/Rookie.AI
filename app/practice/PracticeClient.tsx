@@ -37,7 +37,6 @@ import { useConfetti } from '@/components/rookie/stage'
 import { useBuyPass } from '@/components/rookie/sale'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard'
-import { WrongConceptCard } from '@/components/rookie/WrongConceptCard'
 import { competeAudio } from '@/lib/competeAudio'
 import {
   syncDailyLimitFromDB,
@@ -967,19 +966,6 @@ export default function PracticeClient() {
                       </>
                     )}
                   </motion.div>
-                )}
-
-                {/* Concept Card on every wrong attempt */}
-                {verdict === false && (displayQ ?? Q) && (
-                  <WrongConceptCard
-                    questionId={(displayQ ?? Q)!.question_id}
-                    questionText={(displayQ ?? Q)!.question_text}
-                    solution={(displayQ ?? Q)!.solution}
-                    subject={(displayQ ?? Q)!.subject}
-                    chapter={(displayQ ?? Q)!.chapter}
-                    correctOption={correctValue}
-                    timeSpentSec={isReviewing ? undefined : answerTimeSec}
-                  />
                 )}
 
                 {/* Solution card — live solution, locked paywall, or review history solution */}

@@ -12,7 +12,6 @@ import 'katex/dist/katex.min.css';
 import { renderContent } from '../../../components/renderContent';
 import { fetchRecommended as fetchRecommendedQ, updateAbilityVector } from '../../../../lib/recommendation';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
-import { WrongConceptCard } from '@/components/rookie/WrongConceptCard';
 import { checkAndConsumeDailySolutionQuota } from '@/lib/dailyLimit';
 import { recordTrialActiveDay } from '@/lib/userTier';
 import { updateStreak } from '../../../../public/src/utils/streakUtils';
@@ -267,18 +266,6 @@ export function RecommendedQuestionCard() {
         </Button>
       </div>
 
-      {answered && isCorrect === false && (
-        <WrongConceptCard
-          className="mt-4"
-          questionId={question.question_id}
-          questionText={question.question_text}
-          solution={question.solution}
-          subject={question.subject}
-          chapter={question.chapter}
-          correctOption={question.correct_option}
-          timeSpentSec={answerTimeSec}
-        />
-      )}
     </Card>
   );
 }

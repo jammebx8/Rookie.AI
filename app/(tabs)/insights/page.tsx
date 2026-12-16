@@ -33,6 +33,7 @@ import {
   Tag,
 } from '@/components/rookie/ui';
 import { supabase } from '@/public/src/utils/supabase';
+import { track } from '@/lib/analytics';
 import type {
   MistakePattern,
   StudentInsightsResponse,
@@ -44,7 +45,7 @@ const SUBJECT_FILTERS = ['All', 'Physics', 'Chemistry', 'Maths'] as const;
 function mistakeTone(
   type: MistakePattern['mistakeType']
 ): 'warning' | 'wrong' | 'blue' | 'neutral' {
-  if (type === 'Impulsive Guessing (<6s)') return 'warning';
+  if (type === 'Impulsive Guessing') return 'warning';
   if (type === 'Core Concept Gap' || type === 'Multi-Concept Trap') return 'wrong';
   if (type === 'Calculation / Method Drift') return 'blue';
   return 'neutral';
@@ -78,6 +79,9 @@ export default function InsightsPage() {
       if (res.ok) {
         const json = (await res.json()) as StudentInsightsResponse;
         setData(json);
+        if (!isRefresh) {
+          void track('insights_page_viewed', { feature: 'insights' });
+        }
       }
     } catch {
       // non-fatal
@@ -108,6 +112,11 @@ export default function InsightsPage() {
     if (params.qids && params.qids.length > 0) {
       qs.set('qids', params.qids.slice(0, 10).join(','));
     }
+    void track('insights_drill_started', {
+      feature: 'insights',
+      chapter: params.chapter,
+      metadata: { source: 'insights_page', topic: params.topic },
+    });
     router.push(`/insights/practice?${qs.toString()}`);
   };
 
@@ -164,13 +173,13 @@ export default function InsightsPage() {
       <Page className="pb-10">
         <PageHeader
           title="Performance Insights"
-          sub="Guess vs genuine tracking, embedding mistake patterns, and topic-level mastery."
+          sub="Attempt-quality tracking, embedding mistake patterns, and topic-level mastery."
         />
         <div className="mt-8">
           <EmptyState
             icon={BrainCircuit}
             title="No attempt history yet"
-            sub="Solve a few JEE PYQs in Practice, Daily Practice, or Tests. We will classify <6s guesses vs genuine solves, cluster your wrong embeddings, and pinpoint weak topics."
+            sub="We classify rushed vs full-effort attempts, cluster your wrong attempts, and pinpoint weak topics."
             action={
               <Button onClick={() => router.push('/explore')} className="h-10 rounded-control px-5">
                 Start practicing <ArrowRight className="size-4" />
@@ -195,7 +204,10 @@ export default function InsightsPage() {
               variant="outline"
               size="sm"
               className="h-9 rounded-control px-3.5"
-              onClick={() => void fetchInsights(true)}
+              onClick={() => {
+                void track('insights_refreshed', { feature: 'insights' });
+                void fetchInsights(true);
+              }}
               disabled={refreshing}
             >
               <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
@@ -221,27 +233,27 @@ export default function InsightsPage() {
         }
       />
 
-      {/* ── Top Metric Row: Genuine vs Guessed + Mastery ── */}
+      {/* ── Top Metric Row ── */}
       <Row className="mt-8 md:grid-cols-4">
         <Metric
           icon={Target}
           label="Genuine accuracy"
-          text="Accuracy on questions where you spent ≥6 seconds solving."
+          text="Accuracy on questions you spent real time solving."
           value={`${summary.genuineAccuracyPct}%`}
         >
           <Meta>
-            {summary.genuineCorrect}/{summary.genuineAttempts} genuine solves (≥6s)
+            {summary.genuineCorrect}/{summary.genuineAttempts} full-effort solves
           </Meta>
         </Metric>
 
         <Metric
           icon={Zap}
-          label="Guessed (<6s)"
-          text="Questions answered in under 6 seconds — flagged as guesses."
+          label="Rushed attempts"
+          text="Answers marked almost instantly — a sign to slow down."
           value={`${summary.guessRatePct}%`}
         >
           <Meta>
-            {summary.guessedAttempts} guesses · {summary.guessedWrong} wrong ({summary.guessAccuracyPct}% acc)
+            {summary.guessedAttempts} rushed picks · {summary.guessedWrong} wrong ({summary.guessAccuracyPct}% acc)
           </Meta>
         </Metric>
 
@@ -272,30 +284,22 @@ export default function InsightsPage() {
       </Row>
 
       {/* ── Subject Filter Chips ── */}
-      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
-          {SUBJECT_FILTERS.map((subj) => (
-            <Chip
-              key={subj}
-              active={subjectFilter === subj}
-              onClick={() => setSubjectFilter(subj)}
-            >
-              {subj}
-            </Chip>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap gap-2">
-          <Chip active={statusFilter === 'all'} onClick={() => setStatusFilter('all')}>
-            All topics ({data.allTopics.length})
+      <div className="mt-8 flex flex-wrap items-center gap-2">
+        {SUBJECT_FILTERS.map((subj) => (
+          <Chip
+            key={subj}
+            active={subjectFilter === subj}
+            onClick={() => {
+              setSubjectFilter(subj);
+              void track('insights_filter_used', {
+                feature: 'insights',
+                metadata: { kind: 'subject', value: subj },
+              });
+            }}
+          >
+            {subj}
           </Chip>
-          <Chip active={statusFilter === 'weak'} onClick={() => setStatusFilter('weak')}>
-            Weakness focus ({data.weakTopics.length})
-          </Chip>
-          <Chip active={statusFilter === 'mastered'} onClick={() => setStatusFilter('mastered')}>
-            Mastered ({summary.masteredTopicsCount})
-          </Chip>
-        </div>
+        ))}
       </div>
 
       {/* ── Embedding-Based Mistake Pattern Recognition ── */}
@@ -342,13 +346,6 @@ export default function InsightsPage() {
                     <p className="mt-2 text-body-sm leading-relaxed text-foreground/90">
                       {pat.diagnosis}
                     </p>
-
-                    <div className="mt-3 rounded-control bg-muted px-3.5 py-2.5">
-                      <p className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
-                        How to fix this
-                      </p>
-                      <p className="mt-0.5 text-body-sm text-foreground">{pat.actionTip}</p>
-                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
@@ -356,9 +353,6 @@ export default function InsightsPage() {
                       <span className="inline-flex items-center gap-1">
                         <Timer className="size-3.5" /> {pat.avgTimeSec}s avg
                       </span>
-                      {pat.guessedWrongCount > 0 && (
-                        <span>· {pat.guessedWrongCount} guessed &lt;6s</span>
-                      )}
                       {pat.avgCrowdAccuracyPct !== null && (
                         <span>· {pat.avgCrowdAccuracyPct}% peer accuracy</span>
                       )}
@@ -452,13 +446,8 @@ export default function InsightsPage() {
                         <span>{topic.weaknessReason}</span>
                         <span>·</span>
                         <span>
-                          {topic.genuineCorrect}/{topic.genuineAttempts} genuine right
+                          {topic.genuineCorrect}/{topic.genuineAttempts} solved right
                         </span>
-                        {topic.guessedAttempts > 0 && (
-                          <Tag tone="warning" className="tabular-nums">
-                            {topic.guessedAttempts} guessed (&lt;6s)
-                          </Tag>
-                        )}
                       </div>
                     </div>
 
@@ -481,11 +470,51 @@ export default function InsightsPage() {
         </Card>
       </Section>
 
-      {/* ── Recent Mistakes Log (Guessed vs Genuine) ── */}
+      {/* ── Topic status filters — placed under Syllabus topic mastery ── */}
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        <Chip
+          active={statusFilter === 'all'}
+          onClick={() => {
+            setStatusFilter('all');
+            void track('insights_filter_used', {
+              feature: 'insights',
+              metadata: { kind: 'status', value: 'all' },
+            });
+          }}
+        >
+          All topics ({data.allTopics.length})
+        </Chip>
+        <Chip
+          active={statusFilter === 'weak'}
+          onClick={() => {
+            setStatusFilter('weak');
+            void track('insights_filter_used', {
+              feature: 'insights',
+              metadata: { kind: 'status', value: 'weak' },
+            });
+          }}
+        >
+          Weakness focus ({data.weakTopics.length})
+        </Chip>
+        <Chip
+          active={statusFilter === 'mastered'}
+          onClick={() => {
+            setStatusFilter('mastered');
+            void track('insights_filter_used', {
+              feature: 'insights',
+              metadata: { kind: 'status', value: 'mastered' },
+            });
+          }}
+        >
+          Mastered ({summary.masteredTopicsCount})
+        </Chip>
+      </div>
+
+      {/* ── Recent Mistakes Log ── */}
       {recentMistakes.length > 0 && (
         <Section
           title="Recent mistakes breakdown"
-          text="Every wrong attempt classified by whether you guessed (<6s) or solved genuinely (≥6s)."
+          text="Every wrong attempt classified by whether you rushed the pick or solved it properly."
         >
           <Card className="p-4 sm:p-5">
             <div className="flex flex-col gap-2">
@@ -518,7 +547,7 @@ export default function InsightsPage() {
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <Tag tone={m.isGuessed ? 'warning' : 'wrong'} className="tabular-nums">
-                        {m.isGuessed ? `Guessed (${m.timeSec}s)` : `Genuine miss (${m.timeSec}s)`}
+                        {m.isGuessed ? `Rushed (${m.timeSec}s)` : `Missed (${m.timeSec}s)`}
                       </Tag>
                       <span className="text-body-sm font-semibold text-foreground">
                         {m.chapter} · {m.shortTopic}

@@ -37,7 +37,6 @@ import {
 import { fetchUserTier, recordTrialActiveDay, useUserTier } from '../../lib/userTier'
 import { getOrGenerateBuddySolution, type QuestionTable } from '../../lib/buddySolutions'
 import { LockedSolutionCard, LockedSolutionRow } from '@/components/rookie/LockedSolutionCard'
-import { WrongConceptCard } from '@/components/rookie/WrongConceptCard'
 import { LeaderboardView } from '@/components/rookie/LeaderboardView'
 import { competeAudio } from '@/lib/competeAudio'
 
@@ -1921,20 +1920,6 @@ export default function QuestionViewerClient() {
             {/* ── Post-answer section ───────────────────────────────────── */}
             {selectedOption !== null && (
               <>
-                {/* Short Concept Card on every wrong attempt */}
-                {isCorrect === false && Q && (
-                  <WrongConceptCard
-                    className="mt-4"
-                    questionId={Q.question_id}
-                    questionText={Q.question_text}
-                    solution={Q.solution}
-                    subject={Q.subject || subject}
-                    chapter={Q.chapter || chapterTitle}
-                    correctOption={resolvedCorrectOption ?? Q.correct_option}
-                    timeSpentSec={answerTimeSec}
-                  />
-                )}
-
                 {/* Motivation */}
                 {motivation ? (
                   <motion.div key="motivation-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
