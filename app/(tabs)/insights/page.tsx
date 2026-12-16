@@ -381,6 +381,47 @@ export default function InsightsPage() {
       </Section>
 
       {/* ── Pinpointed Syllabus Topic Mastery & Weaknesses ── */}
+
+      {/* ── Topic status filters — placed under Syllabus topic mastery ── */}
+      <div className="mt-6 flex flex-wrap items-center gap-2">
+        <Chip
+          active={statusFilter === 'all'}
+          onClick={() => {
+            setStatusFilter('all');
+            void track('insights_filter_used', {
+              feature: 'insights',
+              metadata: { kind: 'status', value: 'all' },
+            });
+          }}
+        >
+          All topics ({data.allTopics.length})
+        </Chip>
+        <Chip
+          active={statusFilter === 'weak'}
+          onClick={() => {
+            setStatusFilter('weak');
+            void track('insights_filter_used', {
+              feature: 'insights',
+              metadata: { kind: 'status', value: 'weak' },
+            });
+          }}
+        >
+          Weakness focus ({data.weakTopics.length})
+        </Chip>
+        <Chip
+          active={statusFilter === 'mastered'}
+          onClick={() => {
+            setStatusFilter('mastered');
+            void track('insights_filter_used', {
+              feature: 'insights',
+              metadata: { kind: 'status', value: 'mastered' },
+            });
+          }}
+        >
+          Mastered ({summary.masteredTopicsCount})
+        </Chip>
+      </div>
+      
       <Section
         title="Syllabus topic mastery"
         text="Click any topic to drill targeted JEE PYQs mapped to that exact sub-topic."
@@ -470,45 +511,7 @@ export default function InsightsPage() {
         </Card>
       </Section>
 
-      {/* ── Topic status filters — placed under Syllabus topic mastery ── */}
-      <div className="mt-6 flex flex-wrap items-center gap-2">
-        <Chip
-          active={statusFilter === 'all'}
-          onClick={() => {
-            setStatusFilter('all');
-            void track('insights_filter_used', {
-              feature: 'insights',
-              metadata: { kind: 'status', value: 'all' },
-            });
-          }}
-        >
-          All topics ({data.allTopics.length})
-        </Chip>
-        <Chip
-          active={statusFilter === 'weak'}
-          onClick={() => {
-            setStatusFilter('weak');
-            void track('insights_filter_used', {
-              feature: 'insights',
-              metadata: { kind: 'status', value: 'weak' },
-            });
-          }}
-        >
-          Weakness focus ({data.weakTopics.length})
-        </Chip>
-        <Chip
-          active={statusFilter === 'mastered'}
-          onClick={() => {
-            setStatusFilter('mastered');
-            void track('insights_filter_used', {
-              feature: 'insights',
-              metadata: { kind: 'status', value: 'mastered' },
-            });
-          }}
-        >
-          Mastered ({summary.masteredTopicsCount})
-        </Chip>
-      </div>
+      
 
       {/* ── Recent Mistakes Log ── */}
       {recentMistakes.length > 0 && (
