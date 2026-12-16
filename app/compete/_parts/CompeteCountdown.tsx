@@ -2,11 +2,10 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Coins, Swords } from 'lucide-react';
+import { Coins } from 'lucide-react';
 import { competeAudio } from '@/lib/competeAudio';
 import { track } from '@/lib/analytics';
 import type { CompeteOpponent } from '@/lib/competeEngine';
-import { generateSvgAvatar } from '@/lib/competeEngine';
 
 interface CompeteCountdownProps {
   userCoins: number;
@@ -19,7 +18,6 @@ interface CompeteCountdownProps {
 
 export function CompeteCountdown({
   userCoins,
-  userElo,
   userName = 'You',
   userAvatar,
   opponent,
@@ -150,7 +148,7 @@ export function CompeteCountdown({
         transition={{ delay: 0.3 }}
         className="mt-10 text-xs sm:text-sm text-slate-400 text-center tracking-wide"
       >
-        5 Questions · 1 min per Question · Winner earns Rookie Coins!
+        3 Questions · 1 min per Question · Winner earns Rookie Coins!
       </motion.p>
     </div>
   );

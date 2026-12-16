@@ -2,7 +2,9 @@
 
 import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Crown, Clock, Check, X, Loader2, Coins } from 'lucide-react';
+import {
+  Crown, Clock, Check, X, Loader2,
+} from 'lucide-react';
 import { competeAudio } from '@/lib/competeAudio';
 import { track } from '@/lib/analytics';
 import { renderContent } from '@/app/components/renderContent';
@@ -19,6 +21,8 @@ interface CompeteBattleProps {
   userName?: string;
   userAvatar?: string | null;
   userCoins?: number;
+  /** When set, the opponent is a real friend connected over realtime — no bot simulation. */
+  live?: BattleLiveBridge | null;
   onBattleFinished: (
     userScore: number,
     opponentScore: number,
@@ -26,6 +30,20 @@ interface CompeteBattleProps {
     opponentAnswers: boolean[],
     avgTimeSec: number
   ) => void;
+  /** Invoked when the live opponent leaves mid-battle (forfeit messaging). */
+  onOpponentLeft?: () => void;
+}
+
+/** Events the battle screen reacts to when a live opponent is connected. */
+export type BattleLiveEvent =
+  | { kind: 'opponent-answer'; qIndex: number; correct: boolean; timeSec: number }
+  | { kind: 'opponent-leave' };
+
+/** Bridge between the realtime challenge channel and the battle screen. */
+export interface BattleLiveBridge {
+  sendAnswer(qIndex: number, correct: boolean, timeSec: number): void;
+  sendFinished(score: number): void;
+  subscribe(listener: (event: BattleLiveEvent) => void): () => void;
 }
 
 const QUESTION_DURATION_SEC = 60;
@@ -36,8 +54,9 @@ export function CompeteBattle({
   matchPlan,
   userName = 'You',
   userAvatar,
-  userCoins = 0,
+  live = null,
   onBattleFinished,
+  onOpponentLeft,
 }: CompeteBattleProps) {
   const safeQuestions = (questions && questions.length > 0 ? questions : CURATED_COMPETE_QUESTIONS).slice(0, 3);
 
@@ -45,7 +64,7 @@ export function CompeteBattle({
   const [userScore, setUserScore] = useState(0);
   const [opponentScore, setOpponentScore] = useState(0);
 
-  // Dynamic question tracking (3 fast chapter-tagged PYQs)
+  // Dynamic question tracking (3 random questions per match)
   const [userAnswers, setUserAnswers] = useState<(boolean | null)[]>(() =>
     Array.from({ length: safeQuestions.length }, () => null)
   );
@@ -63,15 +82,28 @@ export function CompeteBattle({
 
   // Timer
   const [timer, setTimer] = useState(QUESTION_DURATION_SEC);
-  const questionStartRef = useRef<number>(Date.now());
-  const timerIntervalRef = useRef<any>(null);
-  const botTimeoutRef = useRef<any>(null);
+  const questionStartRef = useRef<number>(0);
+  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const botTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const userLockedRef = useRef(false);
   const opponentLockedRef = useRef(false);
   const selectedOptRef = useRef<string | null>(null);
 
+  // Live-opponent (friend challenge realtime) tracking
+  const finishedRef = useRef(false);
+  const currentIdxRef = useRef(0);
+  const oppAnswersRef = useRef<(boolean | null)[]>([]);
+  const liveOppCorrectRef = useRef<boolean | null>(null);
+
+  useEffect(() => {
+    currentIdxRef.current = currentIdx;
+  }, [currentIdx]);
+  useEffect(() => {
+    oppAnswersRef.current = opponentAnswers;
+  }, [opponentAnswers]);
+
   const currentQ = safeQuestions[currentIdx] || CURATED_COMPETE_QUESTIONS[currentIdx % CURATED_COMPETE_QUESTIONS.length];
-  const questionText = currentQ?.question_text || (currentQ as any)?.question || 'Identify the correct option';
+  const questionText = currentQ?.question_text || 'Identify the correct option';
 
   // Check if bot should be correct
   const willBotGetCorrect = useCallback(
@@ -82,11 +114,13 @@ export function CompeteBattle({
   // Transition to reveal state
   const startReveal = useCallback(
     (uOpt: string | null, uTime: number) => {
-      clearInterval(timerIntervalRef.current);
-      clearTimeout(botTimeoutRef.current);
+      clearInterval(timerIntervalRef.current ?? undefined);
+      clearTimeout(botTimeoutRef.current ?? undefined);
 
       const isUserCorrect = !!uOpt && uOpt.toLowerCase() === currentQ.correct_option.toLowerCase();
-      const botCorrect = willBotGetCorrect(currentIdx);
+      const botCorrect = live
+        ? liveOppCorrectRef.current ?? false
+        : willBotGetCorrect(currentIdx);
 
       // Track analytics
       track('compete_question_answered', {
@@ -158,7 +192,8 @@ export function CompeteBattle({
 
           setCurrentIdx((i) => i + 1);
         } else {
-          // All 5 questions completed
+          // All questions completed — 3 random questions per match
+          finishedRef.current = true;
           const finalU = userScore + (isUserCorrect ? 1 : 0);
           const finalO = opponentScore + (botCorrect ? 1 : 0);
           const finalUAnswers = [...userAnswers];
@@ -168,6 +203,8 @@ export function CompeteBattle({
 
           const totalTime = [...userTimes, uTime].reduce((a, b) => a + b, 0);
           const avgTime = Math.round(totalTime / safeQuestions.length);
+
+          if (live) live.sendFinished(finalU);
 
           onBattleFinished(
             finalU,
@@ -179,8 +216,87 @@ export function CompeteBattle({
         }
       }, 2200);
     },
-    [currentIdx, currentQ, safeQuestions, userScore, opponentScore, userAnswers, opponentAnswers, userTimes, willBotGetCorrect, onBattleFinished]
+    [currentIdx, currentQ, safeQuestions, userScore, opponentScore, userAnswers, opponentAnswers, userTimes, willBotGetCorrect, onBattleFinished, live]
   );
+
+  /** Ends the match immediately when the live opponent leaves — forfeit. */
+  const finalizeForfeit = useCallback(() => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+
+    clearInterval(timerIntervalRef.current ?? undefined);
+    clearTimeout(botTimeoutRef.current ?? undefined);
+
+    const answeredTimes = userTimes.length > 0 ? userTimes : [QUESTION_DURATION_SEC];
+    const avgTime = Math.round(answeredTimes.reduce((a, b) => a + b, 0) / safeQuestions.length);
+
+    if (onOpponentLeft) onOpponentLeft();
+
+    onBattleFinished(
+      userScore,
+      opponentScore,
+      [...userAnswers].map((a) => !!a),
+      oppAnswersRef.current.map((a) => !!a),
+      avgTime
+    );
+  }, [userScore, opponentScore, userAnswers, userTimes, safeQuestions.length, onOpponentLeft, onBattleFinished]);
+
+  // Time expired — reveal with whatever each side has locked in.
+  const handleTimeExpired = useCallback(() => {
+    if (isRevealing) return;
+    clearTimeout(botTimeoutRef.current ?? undefined);
+    if (userLockedRef.current) {
+      opponentLockedRef.current = true;
+      setOpponentLocked(true);
+      setOpponentTimeSec(QUESTION_DURATION_SEC);
+      const uTime = Math.max(1, Math.round((Date.now() - questionStartRef.current) / 1000));
+      startReveal(selectedOptRef.current, Math.min(QUESTION_DURATION_SEC, uTime));
+      return;
+    }
+    userLockedRef.current = true;
+    opponentLockedRef.current = true;
+    startReveal(null, QUESTION_DURATION_SEC);
+  }, [isRevealing, startReveal]);
+
+  // Live-opponent realtime events: answers stream in, and leaving ends the match.
+  useEffect(() => {
+    if (!live) return;
+
+    const unsubscribe = live.subscribe((event) => {
+      if (event.kind === 'opponent-answer') {
+        // Keep a length-safe snapshot in case events arrive before state sync.
+        const base =
+          oppAnswersRef.current.length === opponentAnswers.length
+            ? oppAnswersRef.current
+            : Array.from({ length: opponentAnswers.length }, () => null);
+        const known = base[event.qIndex];
+        if (known === null || known === undefined) {
+          const next = [...base];
+          next[event.qIndex] = event.correct;
+          oppAnswersRef.current = next;
+          setOpponentAnswers(next);
+          if (event.correct) setOpponentScore((s) => s + 1);
+        }
+
+        if (event.qIndex === currentIdxRef.current) {
+          liveOppCorrectRef.current = event.correct;
+          opponentLockedRef.current = true;
+          setOpponentLocked(true);
+          setOpponentTimeSec(Math.min(QUESTION_DURATION_SEC, Math.max(1, event.timeSec)));
+
+          // User already locked in → reveal now.
+          if (userLockedRef.current) {
+            const uTime = Math.max(1, Math.round((Date.now() - questionStartRef.current) / 1000));
+            startReveal(selectedOptRef.current, uTime);
+          }
+        }
+      } else if (event.kind === 'opponent-leave') {
+        finalizeForfeit();
+      }
+    });
+
+    return unsubscribe;
+  }, [live, startReveal, finalizeForfeit, opponentAnswers.length]);
 
   // Initialize timers when question changes
   useEffect(() => {
@@ -188,13 +304,16 @@ export function CompeteBattle({
     userLockedRef.current = false;
     opponentLockedRef.current = false;
     selectedOptRef.current = null;
+    liveOppCorrectRef.current = null;
 
-    setSelectedOption(null);
-    setUserLocked(false);
-    setOpponentLocked(false);
-    setOpponentTimeSec(null);
-    setIsRevealing(false);
-    setTimer(QUESTION_DURATION_SEC);
+    // With a live friend opponent there is no bot timer — their answers arrive
+    // over the realtime channel and drive the opponent side of the HUD.
+    if (live) {
+      return () => {
+        clearInterval(timerIntervalRef.current ?? undefined);
+        clearTimeout(botTimeoutRef.current ?? undefined);
+      };
+    }
 
     const plannedBotTime = matchPlan.botResponseTimesSec[currentIdx] || 28;
 
@@ -215,7 +334,7 @@ export function CompeteBattle({
     timerIntervalRef.current = setInterval(() => {
       setTimer((prev) => {
         if (prev <= 1) {
-          clearInterval(timerIntervalRef.current);
+          clearInterval(timerIntervalRef.current ?? undefined);
           handleTimeExpired();
           return 0;
         }
@@ -227,10 +346,10 @@ export function CompeteBattle({
     }, 1000);
 
     return () => {
-      clearInterval(timerIntervalRef.current);
-      clearTimeout(botTimeoutRef.current);
+      clearInterval(timerIntervalRef.current ?? undefined);
+      clearTimeout(botTimeoutRef.current ?? undefined);
     };
-  }, [currentIdx, matchPlan]);
+  }, [currentIdx, matchPlan, live]);
 
   // User selects an option
   const handleSelectOption = (optKey: string) => {
@@ -247,13 +366,24 @@ export function CompeteBattle({
 
     const timeSpentSec = Math.max(1, Math.round((Date.now() - questionStartRef.current) / 1000));
 
+    // Live friend opponent: publish our answer immediately; reveal once both
+    // sides have answered (either order) or the question timer runs out.
+    if (live) {
+      const isCorrect = optKey.toLowerCase() === currentQ.correct_option.toLowerCase();
+      live.sendAnswer(currentIdx, isCorrect, timeSpentSec);
+      if (opponentLockedRef.current) {
+        startReveal(optKey, timeSpentSec);
+      }
+      return;
+    }
+
     // If opponent already locked in earlier: trigger reveal immediately!
     if (opponentLockedRef.current) {
       startReveal(optKey, timeSpentSec);
     } else {
       // User answered BEFORE opponent!
       // Wait a natural, varied duration based on the opponent's planned solve time (capped so user isn't stuck waiting too long)
-      clearTimeout(botTimeoutRef.current);
+      clearTimeout(botTimeoutRef.current ?? undefined);
       const elapsedMs = Date.now() - questionStartRef.current;
       const plannedTotalMs = (matchPlan.botResponseTimesSec[currentIdx] || 28) * 1000;
       const remainingPlannedMs = Math.max(1500, plannedTotalMs - elapsedMs);
@@ -270,23 +400,6 @@ export function CompeteBattle({
         startReveal(optKey, timeSpentSec);
       }, remainingDelay);
     }
-  };
-
-  // Time expired
-  const handleTimeExpired = () => {
-    if (isRevealing) return;
-    clearTimeout(botTimeoutRef.current);
-    if (userLockedRef.current) {
-      opponentLockedRef.current = true;
-      setOpponentLocked(true);
-      setOpponentTimeSec(QUESTION_DURATION_SEC);
-      const uTime = Math.max(1, Math.round((Date.now() - questionStartRef.current) / 1000));
-      startReveal(selectedOptRef.current, Math.min(QUESTION_DURATION_SEC, uTime));
-      return;
-    }
-    userLockedRef.current = true;
-    opponentLockedRef.current = true;
-    startReveal(null, QUESTION_DURATION_SEC);
   };
 
   // Keyboard shortcut listener for 1, 2, 3, 4
@@ -432,6 +545,11 @@ export function CompeteBattle({
           <div className="flex items-center gap-1.5">
             <span className="text-slate-400">Score:</span>
             <span className="font-bold text-white">{userScore} - {opponentScore}</span>
+            {live && (
+              <span className="ml-1 inline-flex items-center gap-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
+                <span className="size-1.5 rounded-full bg-emerald-400 animate-pulse" /> Live
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5 font-medium">
@@ -468,20 +586,12 @@ export function CompeteBattle({
         className="relative w-full my-auto rounded-3xl bg-white text-slate-900 shadow-2xl p-5 sm:p-7 md:p-8 border border-slate-100 dark:bg-[#12182b] dark:text-slate-100 dark:border-white/10 z-20"
       >
         {/* Header tags */}
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-extrabold text-sky-600 dark:text-sky-400 uppercase tracking-wider">
-              PYQ {currentIdx + 1} / {safeQuestions.length}
+        <div className="flex flex-wrap items-center gap-2 mb-3 text-xs">
+          {currentQ.exam_shift && (
+            <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+              {currentQ.exam_shift.split('_').join(' ')}
             </span>
-            {currentQ.exam_shift && (
-              <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
-                {currentQ.exam_shift.split('_').join(' ')}
-              </span>
-            )}
-          </div>
-          <span className="rounded-full bg-slate-100 dark:bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-            {currentQ.subject || 'Physics'} · {currentQ.chapter || 'Core Concepts'}
-          </span>
+          )}
         </div>
 
         {/* Question Text */}

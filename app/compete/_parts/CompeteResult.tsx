@@ -30,6 +30,8 @@ interface CompeteResultProps {
   onRematch: () => Promise<'accepted' | 'declined' | 'blocked'>;
   onStartRematch: () => void;
   onCompeteAgain: () => void;
+  /** True when the live friend opponent left before the match finished. */
+  opponentLeft?: boolean;
 }
 
 const DECLINE_MESSAGES = [
@@ -55,6 +57,7 @@ export function CompeteResult({
   onRematch,
   onStartRematch,
   onCompeteAgain,
+  opponentLeft = false,
 }: CompeteResultProps) {
   const [showReview, setShowReview] = useState(false);
   const [expandedQIdx, setExpandedQIdx] = useState<number | null>(null);
@@ -234,13 +237,26 @@ export function CompeteResult({
           {won ? "You've won!" : tied ? 'Good Game! Tied match' : 'Tough Match! Well played'}
         </h1>
         <p className="mt-1 text-xs sm:text-sm text-slate-300">
-          {won
+          {opponentLeft
+            ? `${opponent.name} left the battle — the match ended there.`
+            : won
             ? `Outstanding speed and accuracy! You defeated ${opponent.name}.`
             : tied
             ? `Both answered equally well. Challenge again to break the tie!`
             : `${opponent.name} edged ahead this round. Keep pushing!`}
         </p>
       </motion.div>
+
+      {opponentLeft && (
+        <motion.div
+          initial={{ opacity: 0, y: -8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ delay: 0.15 }}
+          className="mt-4 w-full max-w-md rounded-2xl bg-rose-500/10 border border-rose-400/30 px-4 py-2.5 text-center text-xs font-semibold text-rose-300"
+        >
+          Friend left mid-battle — the live match was ended.
+        </motion.div>
+      )}
 
       {/* ── WINNER & OPPONENT AVATARS + BLUE AURA BEAM ── */}
       <motion.div
@@ -436,7 +452,7 @@ export function CompeteResult({
         >
           <span className="flex items-center gap-2">
             <BookOpen className="size-4 text-sky-400" />
-            Review Questions & Step-by-Step Solutions ({userScore}/5 Correct)
+            Review Questions & Step-by-Step Solutions ({userScore}/{questions.length} Correct)
           </span>
           {showReview ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
         </button>
@@ -472,7 +488,7 @@ export function CompeteResult({
                           Q{idx + 1}
                         </span>
                         <span className="font-semibold text-slate-200 line-clamp-1">
-                          {q.chapter}
+                          {q.exam_shift ? q.exam_shift.split('_').join(' ') : 'JEE Main'}
                         </span>
                       </div>
 

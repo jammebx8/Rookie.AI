@@ -70,8 +70,57 @@ function makeChallengeId(): string {
 
 /**
  * POST /api/compete/challenge
- * Creates a 3-question chapter-tagged friend battle and returns the referral link.
+ * Creates a 3-question friend battle with randomly picked questions and returns the referral link.
  */
+
+const RANDOM_SORT_COLUMNS = ['id', 'question_id', 'exam_shift'] as const;
+
+function pickRandomSort(): { column: string; ascending: boolean } {
+  const column = RANDOM_SORT_COLUMNS[Math.floor(Math.random() * RANDOM_SORT_COLUMNS.length)];
+  return { column, ascending: Math.random() < 0.5 };
+}
+
+/**
+ * Picks 3 random valid MCQs across all subjects — questions are random,
+ * not chapter-tagged, so every challenge link feels fresh.
+ */
+async function fetchRandomChallengeQuestions(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  db: any
+): Promise<CompeteQuestion[]> {
+  const batches = await Promise.all(
+    [0, 1, 2].map(() => {
+      const sort = pickRandomSort();
+      return db
+        .from('jee_mains')
+        .select(QUESTION_SELECT)
+        .not('correct_option', 'is', null)
+        .or('option_a.not.is.null,option_a_img.not.is.null')
+        .order(sort.column, { ascending: sort.ascending })
+        .limit(40);
+    })
+  );
+
+  const seenQids = new Set<string>();
+  const picked: CompeteQuestion[] = [];
+  for (const res of batches) {
+    for (const row of (res.data ?? []) as Record<string, unknown>[]) {
+      if (!isValidRow(row)) continue;
+      const mapped = mapRow(row, picked.length);
+      if (seenQids.has(mapped.question_id)) continue;
+      seenQids.add(mapped.question_id);
+      picked.push(mapped);
+    }
+  }
+
+  // Fisher-Yates shuffle so the final 3 are a random draw from the pool.
+  for (let i = picked.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [picked[i], picked[j]] = [picked[j], picked[i]];
+  }
+  return picked;
+}
+
 export async function POST(req: NextRequest) {
   try {
     const authHeader = req.headers.get('authorization');
@@ -103,7 +152,6 @@ export async function POST(req: NextRequest) {
       creatorAvatar?: string | null;
       creatorCoins?: number;
       creatorElo?: number;
-      chapter?: string;
     };
 
     if (body.creatorName) creatorName = body.creatorName;
@@ -128,32 +176,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // Pick 3 fast chapter-tagged PYQs (1 Physics, 1 Chemistry, 1 Maths)
-    const picked: CompeteQuestion[] = [];
-    const subjects = ['physics', 'chemistry', 'maths'];
-    const batchResults = await Promise.all(
-      subjects.map((subj) => {
-        let q = db
-          .from('jee_mains')
-          .select(QUESTION_SELECT)
-          .ilike('subject', subj)
-          .not('correct_option', 'is', null)
-          .not('chapter', 'is', null)
-          .or('option_a.not.is.null,option_a_img.not.is.null');
-        if (body.chapter) q = q.eq('chapter', body.chapter);
-        return q.limit(30);
-      })
-    );
-
-    for (const res of batchResults) {
-      const valid = ((res.data ?? []) as Record<string, unknown>[])
-        .filter(isValidRow)
-        .map((r, i) => mapRow(r, i));
-      if (valid.length > 0) {
-        const chosen = valid[Math.floor(Math.random() * valid.length)];
-        picked.push(chosen);
-      }
-    }
+    // Pick 3 random valid questions across all subjects (no chapter tagging)
+    const randomPool = await fetchRandomChallengeQuestions(db);
+    const picked: CompeteQuestion[] = randomPool.slice(0, 3);
 
     // Pad from curated if fewer than 3
     for (const cq of CURATED_COMPETE_QUESTIONS) {
@@ -180,7 +205,6 @@ export async function POST(req: NextRequest) {
           creatorCoins,
           creatorElo,
           questionIds,
-          chapters: challengeQuestions.map((q) => `${q.subject}: ${q.chapter}`),
         },
       });
     }

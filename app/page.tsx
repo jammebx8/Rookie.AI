@@ -362,8 +362,8 @@ export default function OnboardingPage() {
       fetch(`/api/compete/challenge?id=${encodeURIComponent(challengeId)}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => {
-          if (!cancelled && d?.challenge?.creatorName) {
-            setChallengeInfo({ id: challengeId, creatorName: d.challenge.creatorName });
+          if (!cancelled && d?.creator?.name) {
+            setChallengeInfo({ id: challengeId, creatorName: d.creator.name });
           }
         })
         .catch(() => {});
@@ -576,8 +576,8 @@ export default function OnboardingPage() {
                   }}
                 >
                   {challengeInfo.creatorName
-                    ? `${challengeInfo.creatorName} challenged you to a 3-PYQ battle. Sign in below to jump straight into Compete.`
-                    : 'Friend battle invite ready — sign in below to accept the 3-PYQ challenge in Compete.'}
+                    ? `${challengeInfo.creatorName} challenged you to a 3-question battle. Sign in below to jump straight into Compete.`
+                    : 'Friend battle invite ready — sign in below to accept the 3-question challenge in Compete.'}
                 </div>
               )}
               <h2 className="rk-card-h">{challengeInfo ? 'Sign up to accept the challenge' : 'Start practicing free'}</h2>

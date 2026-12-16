@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
-import { Coins, Swords } from 'lucide-react';
+import { Coins } from 'lucide-react';
 import { competeAudio } from '@/lib/competeAudio';
 import { track } from '@/lib/analytics';
 import type { CompeteOpponent } from '@/lib/competeEngine';
