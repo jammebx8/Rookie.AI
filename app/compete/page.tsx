@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { Suspense, useEffect, useState, useCallback } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { CompeteHeader } from './_parts/CompeteHeader';
 import { CompeteSplash } from './_parts/CompeteSplash';
 import { CompeteMatchmaking } from './_parts/CompeteMatchmaking';
@@ -12,12 +12,14 @@ import { track } from '@/lib/analytics';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
 import { Toaster } from '@/components/rookie/toast';
 import { syncDailyLimitFromDB } from '@/lib/dailyLimit';
+import { supabase } from '@/public/src/utils/supabase';
 import {
   getCompeteUserStats,
   computeMatchPlan,
   fetchCompeteQuestions,
   processMatchEloAndCoins,
   CURATED_COMPETE_QUESTIONS,
+  generateSvgAvatar,
   type CompeteUserStats,
   type CompeteOpponent,
   type CompeteQuestion,
@@ -26,8 +28,10 @@ import {
 
 type CompeteStage = 'splash' | 'matchmaking' | 'countdown' | 'battle' | 'result';
 
-export default function CompetePage() {
+function CompeteInner() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const challengeParam = searchParams.get('challenge')?.trim() || null;
 
   // User identity & economy state
   const [userId, setUserId] = useState<string | null>(null);
@@ -40,9 +44,15 @@ export default function CompetePage() {
   // Match progression state
   const [stage, setStage] = useState<CompeteStage>('splash');
   const [opponent, setOpponent] = useState<CompeteOpponent | null>(null);
-  const [questions, setQuestions] = useState<CompeteQuestion[]>(() => [...CURATED_COMPETE_QUESTIONS]);
+  const [questions, setQuestions] = useState<CompeteQuestion[]>(() =>
+    CURATED_COMPETE_QUESTIONS.slice(0, 3)
+  );
   const [matchPlan, setMatchPlan] = useState<MatchRetentionPlan | null>(null);
   const [rematchCount, setRematchCount] = useState(0);
+
+  // Friend challenge state
+  const [activeChallengeId, setActiveChallengeId] = useState<string | null>(null);
+  const [challengeRole, setChallengeRole] = useState<'creator' | 'challenger' | null>(null);
 
   // Result & Coins outcome state
   const [userScore, setUserScore] = useState(0);
@@ -56,7 +66,6 @@ export default function CompetePage() {
     if (userId) void syncDailyLimitFromDB(userId);
   }, [userId]);
 
-  // Load user data & coins from cache on mount
   useEffect(() => {
     try {
       const cached = localStorage.getItem('@user');
@@ -85,11 +94,101 @@ export default function CompetePage() {
       }
     } catch {}
 
-    const freshStats = getCompeteUserStats();
-    setUserStats(freshStats);
-  }, []);
+    supabase.auth.getUser().then(({ data: { user } }) => {
+      if (user && !userId) {
+        setUserId(user.id);
+      }
+    });
 
-  // Dynamic browser title per match stage
+    setUserStats(getCompeteUserStats());
+  }, [userId]);
+
+  // If user arrives via ?challenge=<id>, load the friend's 3-PYQ challenge automatically
+  const startChallengeBattle = useCallback(
+    async (cid: string, roleOverride?: 'creator' | 'challenger') => {
+      try {
+        const res = await fetch(`/api/compete/challenge?id=${encodeURIComponent(cid)}`, {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          challengeId: string;
+          creator: {
+            id: string;
+            name: string;
+            avatar_url: string | null;
+            coins: number;
+            elo: number;
+          };
+          creatorScore: { score: number; answers: boolean[]; avgTimeSec: number } | null;
+          questions: CompeteQuestion[];
+        };
+
+        if (!data.questions || data.questions.length === 0) return;
+
+        const isCreator =
+          roleOverride === 'creator' || (userId && data.creator.id === userId);
+        setActiveChallengeId(data.challengeId);
+        setChallengeRole(isCreator ? 'creator' : 'challenger');
+        setQuestions(data.questions.slice(0, 3));
+
+        const opp: CompeteOpponent = isCreator
+          ? {
+              id: 'friend_pending',
+              name: 'Friend (Invite)',
+              avatar_url: generateSvgAvatar('Friend'),
+              coins: 200,
+              elo: 1200,
+              rank: 10,
+              isRealUser: true,
+            }
+          : {
+              id: data.creator.id,
+              name: data.creator.name,
+              avatar_url: data.creator.avatar_url || generateSvgAvatar(data.creator.name),
+              coins: data.creator.coins,
+              elo: data.creator.elo,
+              rank: 1,
+              isRealUser: true,
+            };
+
+        setOpponent(opp);
+
+        // If the creator already played, replay their exact wrong indices & avg time!
+        const currentStats = getCompeteUserStats();
+        const basePlan = computeMatchPlan(currentStats);
+        if (!isCreator && data.creatorScore && data.creatorScore.answers.length > 0) {
+          const mistakes: number[] = [];
+          data.creatorScore.answers.forEach((ok, idx) => {
+            if (!ok) mistakes.push(idx);
+          });
+          const t = Math.max(10, Math.min(50, data.creatorScore.avgTimeSec || 22));
+          setMatchPlan({
+            targetOutcome: 'close_win',
+            botMistakeIndices: mistakes,
+            botResponseTimesSec: [t, Math.max(10, t - 2), Math.min(52, t + 3)],
+          });
+        } else {
+          setMatchPlan(basePlan);
+        }
+
+        try {
+          localStorage.removeItem('rk_pending_challenge');
+          sessionStorage.removeItem('rk_pending_challenge');
+        } catch {}
+
+        setStage('countdown');
+      } catch {}
+    },
+    [userId]
+  );
+
+  useEffect(() => {
+    if (challengeParam && stage === 'splash' && activeChallengeId !== challengeParam) {
+      void startChallengeBattle(challengeParam);
+    }
+  }, [challengeParam, stage, activeChallengeId, startChallengeBattle]);
+
   useEffect(() => {
     if (typeof document === 'undefined') return;
     if (stage === 'battle') {
@@ -105,36 +204,74 @@ export default function CompetePage() {
     }
   }, [stage]);
 
-  // ── Step 0 -> Step 1: Start Matchmaking ──
+  // Step 0 -> Step 1: Random opponent matchmaking (3 fast PYQs)
   const handleStartMatchmaking = useCallback(async () => {
     const currentStats = getCompeteUserStats();
     setUserStats(currentStats);
     setRematchCount(0);
+    setActiveChallengeId(null);
+    setChallengeRole(null);
 
-    // Compute retention plan (determines win bias, bot mistakes, realistic timing)
     const plan = computeMatchPlan(currentStats);
     setMatchPlan(plan);
 
-    // Fetch questions in parallel so they are instantly ready by countdown
     fetchCompeteQuestions().then((qs) => {
-      if (qs && qs.length >= 5) setQuestions(qs);
+      if (qs && qs.length >= 3) setQuestions(qs.slice(0, 3));
     });
 
     setStage('matchmaking');
   }, []);
 
-  // ── Step 1 -> Step 2: Match Found ──
+  // Create a shareable 3-PYQ Friend Challenge link
+  const handleCreateFriendChallenge = useCallback(async () => {
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      const res = await fetch('/api/compete/challenge', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({
+          creatorName: userName,
+          creatorAvatar: userAvatar,
+          creatorCoins: userCoins,
+          creatorElo: userStats.elo,
+        }),
+      });
+      if (!res.ok) return null;
+      const json = (await res.json()) as {
+        challengeId: string;
+        shareUrl: string;
+        questions: CompeteQuestion[];
+      };
+
+      track('compete_friend_challenge_created', {
+        feature: 'compete',
+        metadata: { challengeId: json.challengeId },
+      });
+
+      return {
+        challengeId: json.challengeId,
+        shareUrl: json.shareUrl,
+        chapters: json.questions.map((q) => `${q.subject}: ${q.chapter}`),
+      };
+    } catch {
+      return null;
+    }
+  }, [userName, userAvatar, userCoins, userStats.elo]);
+
   const handleMatchFound = useCallback((opp: CompeteOpponent) => {
     setOpponent(opp);
     setStage('countdown');
   }, []);
 
-  // ── Step 2 -> Step 3: Countdown Complete -> Start Battle ──
   const handleCountdownComplete = useCallback(() => {
     setStage('battle');
   }, []);
 
-  // ── Step 3 -> Step 4/5: Battle Finished -> Calculate Result ──
   const handleBattleFinished = useCallback(
     async (
       uScore: number,
@@ -163,6 +300,21 @@ export default function CompetePage() {
       setNewCoins(res.newCoins);
       setUserCoins(res.newCoins);
 
+      if (activeChallengeId && challengeRole) {
+        void fetch('/api/compete/challenge', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            challengeId: activeChallengeId,
+            userId,
+            role: challengeRole,
+            score: uScore,
+            answers: uAnswers,
+            avgTimeSec,
+          }),
+        });
+      }
+
       track('compete_match_completed', {
         feature: 'compete',
         metadata: {
@@ -172,16 +324,17 @@ export default function CompetePage() {
           opponentScore: oScore,
           eloDelta: res.eloDelta,
           coinsDelta: res.coinsDelta,
+          questionCount: questions.length,
+          challengeId: activeChallengeId,
         },
       });
 
       setStage('result');
       notifyAttemptRecorded();
     },
-    [opponent, userCoins, userId]
+    [opponent, userCoins, userId, activeChallengeId, challengeRole, questions.length]
   );
 
-  // ── Rematch (Request same opponent; realistic chance to accept or decline) ──
   const handleRematch = useCallback(async (): Promise<'accepted' | 'declined' | 'blocked'> => {
     if (!opponent) return 'declined';
 
@@ -194,7 +347,6 @@ export default function CompetePage() {
       },
     });
 
-    // Simulate realistic wait for opponent's response (1.6s - 3.4s)
     const responseDelayMs = 1600 + Math.floor(Math.random() * 1800);
     const refuseProbability = rematchCount === 0 ? 0.65 : 0.85;
     const willAccept = Math.random() >= refuseProbability;
@@ -222,8 +374,8 @@ export default function CompetePage() {
       new Promise((resolve) => setTimeout(resolve, responseDelayMs)),
     ]);
 
-    if (freshQuestions && freshQuestions.length >= 5) {
-      setQuestions(freshQuestions);
+    if (freshQuestions && freshQuestions.length >= 3) {
+      setQuestions(freshQuestions.slice(0, 3));
     }
 
     setRematchCount((c) => c + 1);
@@ -234,7 +386,6 @@ export default function CompetePage() {
     setStage('countdown');
   }, []);
 
-  // ── Compete Again (New opponent) ──
   const handleCompeteAgain = useCallback(() => {
     handleStartMatchmaking();
   }, [handleStartMatchmaking]);
@@ -245,14 +396,12 @@ export default function CompetePage() {
 
   return (
     <div className="relative min-h-svh w-full flex flex-col bg-[#050914] text-white overflow-x-hidden">
-      {/* Dynamic Compete Header */}
       <CompeteHeader
         examTitle={userExam}
         inBattle={stage === 'battle' || stage === 'countdown'}
         onExit={handleExit}
       />
 
-      {/* Main Container */}
       <main className="relative flex flex-1 flex-col items-center justify-center w-full z-10 py-2 sm:py-6">
         {stage === 'splash' && (
           <CompeteSplash
@@ -260,6 +409,8 @@ export default function CompetePage() {
             userName={userName}
             userCoins={userCoins}
             onStartMatch={handleStartMatchmaking}
+            onCreateFriendChallenge={handleCreateFriendChallenge}
+            onStartFriendChallengePlay={(cid) => void startChallengeBattle(cid, 'creator')}
           />
         )}
 
@@ -318,5 +469,19 @@ export default function CompetePage() {
       </main>
       <Toaster />
     </div>
+  );
+}
+
+export default function CompetePage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="flex min-h-svh items-center justify-center bg-[#050914] text-sm text-slate-300">
+          Loading Compete…
+        </div>
+      }
+    >
+      <CompeteInner />
+    </Suspense>
   );
 }

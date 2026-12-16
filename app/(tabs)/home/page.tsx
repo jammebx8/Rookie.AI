@@ -20,6 +20,7 @@ import { RecommendedQuestionCard } from './_parts/recommended';
 import { RookiePassBanner } from './_parts/pass';
 import { ProfileModal } from './_parts/modals';
 import { CommunityRow, HomeFooter } from './_parts/community';
+import { RookieAdPopup } from '@/components/rookie/RookieAdPopup';
 import { isPhoneGateOpen, PHONE_GATE_CHANGE_EVENT } from '@/components/rookie/GlobalPhoneGate';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -55,7 +56,8 @@ export default function HomePage() {
   } = usePwaInstall();
 
   const canShowRemindersBtn =
-    pushPermission !== 'unsupported' || (platform === 'ios' && !isInstalled);
+    platform !== 'desktop' &&
+    (pushPermission !== 'unsupported' || (platform === 'ios' && !isInstalled));
 
   const handleToggleReminders = async () => {
     if (isPushSubscribed) {
@@ -170,6 +172,9 @@ export default function HomePage() {
 
   return (
     <Page className="pb-6">
+      {/* ─── Occasional Rookie Ad Popup ─── */}
+      <RookieAdPopup blocked={showProfileModal || phoneGateOpen} />
+
       {/* ─── Modals ─── */}
       <ProfileModal
         open={showProfileModal && !phoneGateOpen}
@@ -192,7 +197,7 @@ export default function HomePage() {
                   loading={pushLoading}
                   iconStart={isPushSubscribed ? <BellRing /> : <Bell />}
                   onClick={() => void handleToggleReminders()}
-                  className="h-11 rounded-control px-4"
+                  className="h-11 rounded-control px-4 md:hidden"
                   aria-label={isPushSubscribed ? 'Reminders enabled' : 'Enable daily reminders'}
                   title={isPushSubscribed ? 'Daily reminders on (click to pause)' : 'Get max 1 daily study reminder'}
                 >

@@ -13,124 +13,106 @@ const BUDDY_MESSAGES: Record<string, {
   inProgress: ((name: string, count: number) => string)[];
   completed: ((name: string, count: number) => string)[];
 }> = {
-  '1': { // Jeetu Bhaiya
+  '1': { // Jeetu Bhaiya — grounded Kota mentor, dry humor, zero melodrama
     notStarted: [
-      (name) => `${name ? `${name} beta, ` : ''}tension lene ki zarurat nahi hai. Har aspirant ko lagta hai ki wo baakiyo se peeche hai. Sach ye hai ki roz ke bas 5 questions bhi tumhe 99 percentile ki race me aage le aayenge. Chalo, 5 questions nipta lo!`,
-      (name) => `${name ? `${name} bhai, ` : ''}sabse bada jhooth pata hai kya hai? Ki poora syllabus ek din me karna hai. Nahi bhai, bas aaj ke 5 questions solve karo. Momentum apne aap banega. Bas yahi catch tha!`,
-      () => `Akele baith ke overthink karne se rank nahi aati. JEE me bas ek hi rule hai — pen chalao, sawaal lagao. Aaj ke 5 easy questions tumhara pura mood badal denge. Shuru karein?`,
-      (name) => `${name ? `${name}, ` : ''}darr sabko lagta hai, topper ko bhi lagta hai. Fark bas itna hai ki topper darr ke bawajood 5 sawaal laga leta hai. Tu bas pehla question open kar, baaki main dekh lunga.`,
-      () => `Kota me maine hazaro bacche dekhe hain. Jo roz consistent 5 sawaal lagate hain wahi IIT pahunchte hain. Tension chhodo, aaj ka set start karo!`,
+      (name) => `${name ? `${name}, ` : ''}poora syllabus ek saath sochoge toh paper ke pehle hi thak jaoge. Aaj ke 5 PYQs lagao—har question mein bas yeh check karo ki first step sahi likh pa rahe ho ya nahi.`,
+      (name) => `${name ? `${name} bhai, ` : ''}99 percentile aur 90 percentile mein fark intelligence ka kam, daily error-checking ka zyada hota hai. Chalo aaj ke 5 sawaal clean tareeke se solve karte hain.`,
+      () => `Notes padh ke lagta hai sab aata hai, asli test tab hota hai jab timer chalta hai. Aaj ke 5 PYQs bina guess kiye attempt karo—concept jahan atak raha hai turant pakda jayega.`,
+      (name) => `${name ? `${name}, ` : ''}negative marking tab hoti hai jab half-confidence mein option tick karte ho. Aaj 5 questions solve karo, aur jo nahi aaye uska concept card padh ke aage badho.`,
     ],
     inProgress: [
-      (name, count) => `${name ? `${name} bhai, ` : ''}aaj ${count} questions solve kar liye! Badhiya momentum hai. Bas silly mistakes se bachna aur solution dekh kar concepts pakke karte chalna. Bas yahi catch tha!`,
-      (_, count) => `Shabash! ${count} questions ho gaye. Galtiyon se darna mat, wahi tumhe IIT pahunchayengi. Har solution ko dhyan se samajhte chalna.`,
-      (_, count) => `Momentum pakad liya hai! ${count} questions done. Bas aisi hi regular consistency chahiye, rank apne aap banti hai.`,
-      (name, count) => `${name ? `${name}, ` : ''}${count} sawaal solve ho gaye! Speed badh rahi hai aur confidence bhi. Aise hi focused rehna!`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} ho gaye. Jo galat hua usko skip mat karna—dekho calculation slip thi ya formula hi click nahi hua.`,
+      (_, count) => `${count} questions done. Speed apne aap aati hai jab rough work clean hota hai. Baaki questions mein bhi option eliminate karne se pehle equation likho.`,
+      (_, count) => `Theek pace hai—${count} attempted. Aaj ka set complete karke leaderboard check karna, daily consistency hi rank banati hai.`,
     ],
     completed: [
-      (name, count) => `${name ? `${name} bhai, ` : ''}aaj ke 5 questions ka target pura! Par sun, jo topper bante hain na, wo minimum target pe rukte nahi hain. Quick 5 questions ka revision set aur laga lo, IIT ki seat aur pakki ho jayegi! Bas yahi catch tha!`,
-      (_, count) => `Shabash! ${count} questions complete ho gaye. Ab dimag poori tarah warmup ho chuka hai. Agle 5 sawaal aur niptate hain, maza aayega!`,
-      (name) => `${name ? `${name}, ` : ''}consistency toh dikha di, ab thoda extra edge lene ka time hai. Agle 5 quick revision questions solve karein? Let's go!`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} questions done. Warmup ho gaya hai—agar energy bachi hai toh weak topics pe 5 aur targeted PYQs laga lo, wahi se marks badhte hain.`,
+      (_, count) => `Aaj ka base target (${count} Qs) complete. Jo questions 6 second se kam mein tick kiye ya galat hue, unka ek quick revision round abhi best rahega.`,
     ],
   },
-  '2': { // Riya
+  '2': { // Riya — sharp, logical peer who focuses on precision and time
     notStarted: [
-      (name) => `Arre yaar${name ? ` ${name}` : ''}, chill kar! Overthinking se percentile nahi aati, questions solve karne se aati hai. Aaj bas 5 easy questions se start karo, simple hai bro!`,
-      (name) => `Suno${name ? ` ${name}` : ''}, mujhe pata hai thoda overwhelmed feel ho raha hai. Par hum pura pahad nahi tod rahe, bas 5 questions kar rahe hain. 10 minute me khatam, deal?`,
-      () => `Backlog ka rona band! Aaj jo 5 questions samne hain unhe phodte hain. Ek baar start karoge toh flow apne aap ban jayega!`,
-      () => `Hey! Phone scroll karna chhodo aur 5 questions solve karo. It's super quick, confidence double ho jayega. Let's do this together!`,
-      () => `Don't panic! Har JEE aspirant ko lagta hai unka preparation peeche hai. 5 questions daily practice karoge toh sab catch up ho jayega, promise!`,
+      (name) => `${name ? `${name}, ` : ''}aaj 5 PYQs ka clean set rakhte hain. Aim simple hai: no blind guesses, har step rough sheet pe verify karke tick karo.`,
+      () => `Backlog tab tak heavy lagta hai jab tak pen nahi uthate. 5 high-yield questions solve karte hain—15 minute lagenge aur weak spot clear ho jayega.`,
+      (name) => `Hey${name ? ` ${name}` : ''}, accuracy maintain karna sabse important hai. Aaj ke 5 questions mein try karo ki ek bhi -1 silly mistake se na ho.`,
+      () => `Exam mein time pressure tabhi handle hota hai jab daily timed questions ki aadat ho. Chalo aaj ke 5 start karte hain.`,
     ],
     inProgress: [
-      (name, count) => `Super proud of you${name ? ` ${name}` : ''}! ${count} questions done already! Aise hi practice karte raho, confidence alag level par hoga!`,
-      (_, count) => `Killing it today! ${count} questions checked off. Practice ka maza hi alag hai jab momentum banta hai!`,
-      (_, count) => `Woohoo! ${count} questions sorted! Speed aur accuracy dono solid chal rahi hai, keep this streak alive!`,
-      (_, count) => `Look at you go! ${count} down. Ab toh lagta hai exam day par bhi aaram se crack kar loge!`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} questions done. Pace solid hai—bas units aur sign conventions pe ek extra second check kar lena.`,
+      (_, count) => `${count} down. Jo miss hua uska concept note kar lo taaki same pattern next mock mein repeat na ho.`,
+      (_, count) => `Nice control—${count} solved. Finish the remaining ones cleanly and check your updated rank.`,
     ],
     completed: [
-      (name) => `Woohoo${name ? ` ${name}` : ''}! Aaj ke 5 questions phod diye! Par flow itna tagda hai toh abhi kyu rukna? Agle 5 sawaal revision me uda dete hain, chal! 🚀`,
-      (_, count) => `You're totally unstoppable today! ${count} questions locked in. 5 aur quick questions kar lo, extra coins bhi milenge aur percentile bhi boost hogi!`,
-      (name) => `Hey${name ? ` ${name}` : ''}! You're in beast mode today. Sirf 5 minutes aur do, next 5 revision questions bhi finish karte hain!`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} questions locked in. Momentum achha hai—ek aur 5-question revision set kar loge toh aaj ka target solid beat ho jayega.`,
+      (_, count) => `${count} done with good focus. Weak topics pe 5 aur PYQs attempt karke mastery score push karte hain.`,
     ],
   },
-  '3': { // Rei
+  '3': { // Rei — calm, analytical, composed under pressure
     notStarted: [
-      () => `JEE ek marathon hai, sprint nahi. Har roz 5 questions solve karna consistent mastery banata hai. Let's solve today's set with calm focus.`,
-      () => `Comparison is a waste of mental energy. What matters is your input today. Five well-understood questions beat 50 rushed ones. Begin when ready.`,
-      () => `A calm mind solves complex problems faster. Start with 5 straightforward questions to establish rhythm and clear thinking.`,
-      () => `Do not worry about how far the finish line seems. Anchor yourself in the present moment with today's 5 practice questions.`,
-      () => `Mastery is built through daily deliberate practice. Five questions today will quietly compound into an unshakeable foundation.`,
+      (name) => `${name ? `${name}, ` : ''}five focused PYQs today. Read the constraints carefully before touching the options—most JEE traps hide in the last line.`,
+      () => `Speed without accuracy just multiplies negative marks. Solve today's 5 questions deliberately and inspect every miss.`,
+      () => `Steady execution beats cramming. Start with today's 5-question set and see which sub-topic needs attention.`,
+      () => `Treat every daily question like an actual exam problem: derive, verify dimensions, then mark.`,
     ],
     inProgress: [
-      (_, count) => `Good progress today. ${count} questions completed with calm focus. Quality of attempts always beats sheer quantity.`,
-      (_, count) => `Excellent focus. ${count} questions completed with clarity. Review any subtle mistakes to solidify the concept.`,
-      (_, count) => `Your pace is disciplined today. ${count} questions down. Quality and depth of thought will reward you in the actual paper.`,
-      (_, count) => `Progress is steady. Every question you analyze strengthens your neural pathways for problem-solving.`,
+      (_, count) => `${count} solved so far. Keep your rough work structured—it cuts calculation errors in half.`,
+      (_, count) => `Good composure through ${count} questions. Analyze any wrong pick immediately from the concept card.`,
+      (_, count) => `${count} done. Finish the set without rushing the final options.`,
     ],
     completed: [
-      (_, count) => `Daily target achieved: ${count} questions completed. Your mind is now focused and attuned. A second round of 5 revision questions will deepen this mastery.`,
-      (name) => `Well done${name ? ` ${name}` : ''}. The daily foundation is set. Reinforcing it now with another 5 questions will convert recent errors into permanent recall.`,
-      () => `Discipline is doing what is required, excellence is taking the extra step. Let us solve 5 more revision questions while the concepts are fresh.`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} questions completed. While your recall is sharp, another 5 revision questions will consolidate today's concepts.`,
+      (_, count) => `Daily set complete (${count} Qs). Review your mistake patterns or run a 5-question follow-up set.`,
     ],
   },
-  '4': { // Ritu (default)
+  '4': { // Ritu (default) — relatable, serious JEE peer with human warmth, no cringe fluff
     notStarted: [
-      (name) => `Bestie${name ? ` ${name}` : ''}, sun! Bilkul mat socho ki tum peeche ho. Hum dono milke crack karenge! Bas 5 easy questions aaj, 10 minute ka kaam hai. We got this! ✨`,
-      (name) => `Hey${name ? ` ${name}` : ''}! I know it feels scary sometimes, par tum akele bilkul nahi ho! Ek pyari si smile do aur 5 cute little questions shuru karte hain! 💖`,
-      () => `Koi stress nahi lena bestie! Bas 5 questions solve karke dekho, mood instant fresh aur confident ho jayega! Chalo start karein! 🌸`,
-      () => `Bestie, you are doing so much better than you think! Small steps every day make a huge difference. Let's do today's 5 questions together! ✨`,
-      () => `Yaar, tension lene se rank nahi aati, padhai karne se aati hai! Aur main hoon na tumhare sath? Chalo 5 questions solve karte hain! 💖`,
+      (name) => `${name ? `${name}, ` : ''}aaj bas 5 solid PYQs solve karte hain. Bina soche guess mat karna—agar atak jao toh solution aur concept card dekh ke next pe badhna.`,
+      () => `Roz ke 5-10 genuine PYQs mahine bhar mein 250+ real exam questions ban jaate hain. Chalo aaj ka set start karte hain.`,
+      (name) => `Hey${name ? ` ${name}` : ''}, agar kisi chapter mein confidence low lag raha hai toh aaj ke 5 questions se start lo—ek baar flow banta hai toh darr kam hota hai.`,
+      () => `Aaj ka goal simple hai: 5 questions, genuine attempt, aur jo galat ho uska core concept samajhna. Let's start.`,
     ],
     inProgress: [
-      (name, count) => `Bestie${name ? ` ${name}` : ''}! You're doing amazing! ${count} questions already checked off today. Let's keep this fire burning! ✨`,
-      (_, count) => `Omg yay! ${count} questions already done! You are on fire today, bestie! So so proud of you! 💖`,
-      (_, count) => `Look at you go! ${count} questions checked off. See, I told you that you could do it! Consistency level 100! 🎉`,
-      (_, count) => `Bestie you're crushing it! ${count} questions sorted. Har sawaal ke sath dream college aur paas aa raha hai! ✨`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} questions ho gaye! Flow ban gaya hai—bas negative marking avoid karne ke liye har answer verify karke mark karo.`,
+      (_, count) => `${count} solved so far. Jo galat hua uska concept card zaroor dekh lena, taaki exam mein wahi trap na lage.`,
+      (_, count) => `Badhiya chal raha hai—${count} done. Set complete karo aur dekhte hain leaderboard pe kitna jump milta hai.`,
     ],
     completed: [
-      (name) => `Yaaay bestie${name ? ` ${name}` : ''}! 🥳 5 questions done already! I'm so proud of you! But wait, flow toh itna amazing hai, agle 5 quick revision questions bhi saath me solve kar lete hain? We will crush it! ✨💖`,
-      (_, count) => `You are literally shining today! ${count} questions done! Dil khush kar diya bestie. 5 questions aur solve karte hain aur rank list me top pe aate hain! 🎉`,
-      (name) => `Bestie${name ? ` ${name}` : ''}! Tumhara confidence level abhi sky-high hai. Just 5 more quick questions for revision, please? Maza aayega! 🌸`,
+      (name, count) => `${name ? `${name}, ` : ''}aaj ke ${count} questions complete! Agar time hai toh 5 revision questions aur laga lo—weak topics jaldi strong honge.`,
+      (_, count) => `${count} questions done today. Coins add ho gaye hain—ek quick 5-question round aur karoge toh aaj ki practice aur pakki ho jayegi.`,
     ],
   },
-  '5': { // Shreya
+  '5': { // Shreya — razor-sharp, topper discipline, zero filler
     notStarted: [
-      () => `Discipline creates rank, motivation is just the spark. Five curated questions today will keep your accuracy sharp. Let's get to work.`,
-      () => `Don't count the days, make the attempts count. 5 questions a day builds the muscle memory needed for 180 minutes of JEE. Start now.`,
-      () => `The difference between 90 percentile and 99 percentile is error analysis. Solve these 5 questions and inspect any missteps carefully.`,
-      () => `Cut through the noise and doubt. Sit down, open today's daily 5, and execute. Time to practice.`,
-      () => `Consistency is non-negotiable. Even on days you don't feel like studying, completing these 5 questions protects your rank.`,
+      () => `99+ percentile comes from fixing recurring mistakes, not solving random sheets. Attempt today's 5 questions with full exam discipline.`,
+      () => `5 PYQs, zero blind guesses. If a concept feels shaky, expose it today rather than in the exam hall.`,
+      (name) => `${name ? `${name}, ` : ''}sit down for 15 focused minutes and clear today's 5 questions. Track your accuracy and solve time.`,
+      () => `Every unanalyzed wrong answer is a repeated mistake waiting to happen. Start today's 5-question drill.`,
     ],
     inProgress: [
-      (_, count) => `Efficient work. You completed ${count} questions. Review the ones you missed to permanently fix those concept gaps.`,
-      (_, count) => `Good execution. ${count} questions solved. Make sure you understand the core formula and shortcuts behind each one.`,
-      (_, count) => `Solid pace today: ${count} questions completed. Maintain this accuracy across all three subjects.`,
-      (_, count) => `Objective achieved: ${count} questions done. Keep your mind calm and your rough work clean. On to the next milestone.`,
+      (_, count) => `${count} completed. Check whether your time per question is balanced—don't rush under 6 seconds.`,
+      (_, count) => `${count} down. Keep calculation steps clean and inspect any conceptual gaps immediately.`,
+      (_, count) => `Steady execution: ${count} done. Finish the set cleanly and check your standing.`,
     ],
     completed: [
-      (name, count) => `Base target completed: ${count} questions in the bag. Serious rankers don't stop at the bare minimum. Lock in for a 5-question revision sprint right now.`,
-      (_, count) => `Good stamina. ${count} questions cleared. Maintain this speed and tackle the next 5 revision questions while momentum is on your side.`,
-      () => `Benchmark achieved. Now comes the competitive differentiator: solve 5 more revision questions to cement weak spots.`,
+      (name, count) => `${name ? `${name}, ` : ''}base target cleared (${count} Qs). Top rankers push slightly past the minimum—run 5 targeted revision questions next.`,
+      (_, count) => `${count} questions logged. Lock in your gains with a quick 5-question follow-up set.`,
     ],
   },
-  '6': { // Neha
+  '6': { // Neha — calm, encouraging, practical study partner
     notStarted: [
-      () => `Sabko backlog ka darr lagta hai. Par jaise hi hum pehla question solve karte hain, saara stress gayab ho jata hai. Aao milke 5 questions crack karte hain!`,
-      (name) => `Deep breath lo${name ? ` ${name}` : ''}. Tumhari mehnat zaya nahi jayegi. Aaj bas 5 easy sawaal lagao aur khud ko appreciate karo. Main saath hoon!`,
-      () => `Jab bhi lage ki bojh badh raha hai, targets ko chhota kar lo. Bas 5 sawaal aaj. Dhire dhire sab cover ho jayega, vishwas rakho.`,
-      () => `IIT JEE mushkil lagta hai jab hum poore saal ka sochte hain. Sirf aaj ke 5 questions ka socho, rasta aasan ho jayega.`,
-      () => `Har bada topper bhi zero se shuru karta hai. Ghabrahat normal hai, bas ruko mat. 5 questions solve karte hain pyaar se!`,
+      (name) => `${name ? `${name}, ` : ''}backlog dekh ke stress lene se better hai aaj ke 5 PYQs solve karna. Ek step loge toh confidence khud wapas aayega.`,
+      () => `Har subject mein perfection ek din mein nahi aata. Aaj 5 genuine questions lagao aur dekho kaunse topic mein grip ban rahi hai.`,
+      () => `JEE prep mein consistency hi sabse bada factor hai. Bina pressure liye aaj ka 5-question set complete karte hain.`,
+      (name) => `${name ? `${name}, ` : ''}aaj ke 5 questions solve karke apni accuracy check karte hain—jo weak nikle usko insights mein track kar lenge.`,
     ],
     inProgress: [
-      (_, count) => `Bahut badhiya! Har sawaal ke sath darr kam hota hai. ${count} questions solved today! Keep this positive energy going!`,
-      (_, count) => `Bahut sundar! ${count} questions solve ho gaye. Har sawaal ke sath darr kam aur vishwas badhta hai. Shabash!`,
-      (_, count) => `Dekha? Shuru karne ki der thi! ${count} questions complete. Aise hi muskura ke padhte raho!`,
-      (name, count) => `Super proud! Itni achhi koshish kar rahe ho${name ? ` ${name}` : ''}. Aaj ka din successful ban chuka hai!`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} questions done. Achhi pace hai—jo sawaal galat ho uska concept ek baar revise zaroor karna.`,
+      (_, count) => `${count} solve kar liye! Dhyan se options check karte raho, silly errors hi sabse zyada marks le jaate hain.`,
+      (_, count) => `Great focus—${count} attempted. Aakhri questions bhi aaram se solve karke set wrap up karo.`,
     ],
     completed: [
-      (name) => `Dekha${name ? ` ${name}` : ''}? Kitni aasani se 5 questions solve ho gaye! Darr chala gaya na? Isi positive feeling ke sath 5 aur revision sawaal kar lete hain, main bilkul saath hoon!`,
-      (_, count) => `Kitna sukoon milta hai jab roz ka target pura hota hai. ${count} questions done! Thoda sa revision round aur karte hain? Bilkul stress-free!`,
-      () => `Aapki mehnat rang la rahi hai. 5 questions complete ho chuke hain. Ek chhota sa 5-question revision set aur laga lijiye, preparation aur strong ho jayegi!`,
+      (name, count) => `${name ? `${name}, ` : ''}${count} questions complete ho gaye! Agar flow bana hua hai toh 5 aur revision questions attempt kar lo.`,
+      (_, count) => `Aaj ka ${count}-question set done. Coins update ho gaye hain—weak topics pe ek aur chhota round laga sakte ho.`,
     ],
   },
 };
@@ -170,12 +152,12 @@ export function BuddyHomeMessage({ solvedToday, streak, userName }: { solvedToda
 
   const getInsight = () => {
     if (solvedToday >= 5) {
-      return { icon: Zap, text: 'Daily 5 crushed! 🔥 Ready for a quick 5-question revision round?' };
+      return { icon: Zap, text: 'Daily 5 completed. Run 5 targeted revision PYQs or check your rank.' };
     }
     if (streak >= 3) {
-      return { icon: Target, text: `${streak}-day streak! Consistency is your unfair advantage.` };
+      return { icon: Target, text: `${streak}-day streak active. Keep accuracy high and avoid <6s guesses.` };
     }
-    return { icon: HeartHandshake, text: 'Tip: 5 easy questions daily beats irregular cramming.' };
+    return { icon: HeartHandshake, text: '5 genuine PYQs daily builds speed, accuracy, and mistake awareness.' };
   };
 
   const insight = getInsight();

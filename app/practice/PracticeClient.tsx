@@ -37,6 +37,7 @@ import { useConfetti } from '@/components/rookie/stage'
 import { useBuyPass } from '@/components/rookie/sale'
 import RookiePassModal from '@/components/rookie/RookiePassModal'
 import { LockedSolutionCard } from '@/components/rookie/LockedSolutionCard'
+import { WrongConceptCard } from '@/components/rookie/WrongConceptCard'
 import { competeAudio } from '@/lib/competeAudio'
 import {
   syncDailyLimitFromDB,
@@ -89,6 +90,7 @@ export default function PracticeClient() {
   const [selectedOption, setSelectedOption] = useState<string | null>(null)
   const [pendingOption, setPendingOption]   = useState<string | null>(null)
   const [isCorrect, setIsCorrect]           = useState<boolean | null>(null)
+  const [answerTimeSec, setAnswerTimeSec]   = useState<number>(0)
   const [resolvedCorrectOption, setResolvedCorrectOption] = useState<string | null>(null)
   const [solution, setSolution]             = useState('')
   const [solutionLoading, setSolutionLoading] = useState(false)
@@ -617,6 +619,7 @@ export default function PracticeClient() {
   const handleOptionClick = async (opt: string) => {
     if (selectedOption !== null || pendingOption !== null || !question) return
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
+    setAnswerTimeSec(timeSpent)
     setPendingOption(opt)
     // correct_option is always present in the DB
     const ans = question.correct_option
@@ -634,6 +637,7 @@ export default function PracticeClient() {
   const handleIntegerSubmit = async () => {
     if (isCorrect !== null || !question || !integerAnswer.trim()) return
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
+    setAnswerTimeSec(timeSpent)
     // correct_option is always present in the DB
     const ans = question.correct_option
     const u = parseFloat(integerAnswer.trim()), c = parseFloat(ans || '')
@@ -963,6 +967,19 @@ export default function PracticeClient() {
                       </>
                     )}
                   </motion.div>
+                )}
+
+                {/* Concept Card on every wrong attempt */}
+                {verdict === false && (displayQ ?? Q) && (
+                  <WrongConceptCard
+                    questionId={(displayQ ?? Q)!.question_id}
+                    questionText={(displayQ ?? Q)!.question_text}
+                    solution={(displayQ ?? Q)!.solution}
+                    subject={(displayQ ?? Q)!.subject}
+                    chapter={(displayQ ?? Q)!.chapter}
+                    correctOption={correctValue}
+                    timeSpentSec={isReviewing ? undefined : answerTimeSec}
+                  />
                 )}
 
                 {/* Solution card — live solution, locked paywall, or review history solution */}

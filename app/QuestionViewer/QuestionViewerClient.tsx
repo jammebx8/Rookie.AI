@@ -37,6 +37,8 @@ import {
 import { fetchUserTier, recordTrialActiveDay, useUserTier } from '../../lib/userTier'
 import { getOrGenerateBuddySolution, type QuestionTable } from '../../lib/buddySolutions'
 import { LockedSolutionCard, LockedSolutionRow } from '@/components/rookie/LockedSolutionCard'
+import { WrongConceptCard } from '@/components/rookie/WrongConceptCard'
+import { LeaderboardView } from '@/components/rookie/LeaderboardView'
 import { competeAudio } from '@/lib/competeAudio'
 
 // ─── Constants ───────────────────────────────────────────────────────────────
@@ -840,6 +842,7 @@ export default function QuestionViewerClient() {
   const [pendingOption, setPendingOption]       = useState<string | null>(null) // clicked, not yet resolved
   const [resolvedCorrectOption, setResolvedCorrectOption] = useState<string | null>(null) // confirmed correct answer for current Q
   const [isCorrect, setIsCorrect]               = useState<boolean | null>(null)
+  const [answerTimeSec, setAnswerTimeSec]       = useState<number>(0)
   const [motivation, setMotivation]             = useState('')
   const [timer, setTimer]                       = useState(0)
   const [solution, setSolution]                 = useState('')
@@ -1515,6 +1518,7 @@ export default function QuestionViewerClient() {
     }
 
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
+    setAnswerTimeSec(timeSpent)
     setPendingOption(opt)
 
     const activeBuddyId = buddyId
@@ -1595,6 +1599,7 @@ export default function QuestionViewerClient() {
     }
 
     const timeSpent = Math.floor((Date.now() - questionStartTime.current) / 1000)
+    setAnswerTimeSec(timeSpent)
 
     const activeBuddyId = buddyId
     const activeBuddy = AI_BUDDIES[activeBuddyId] ?? AI_BUDDIES[DEFAULT_BUDDY_ID]
@@ -1916,6 +1921,20 @@ export default function QuestionViewerClient() {
             {/* ── Post-answer section ───────────────────────────────────── */}
             {selectedOption !== null && (
               <>
+                {/* Short Concept Card on every wrong attempt */}
+                {isCorrect === false && Q && (
+                  <WrongConceptCard
+                    className="mt-4"
+                    questionId={Q.question_id}
+                    questionText={Q.question_text}
+                    solution={Q.solution}
+                    subject={Q.subject || subject}
+                    chapter={Q.chapter || chapterTitle}
+                    correctOption={resolvedCorrectOption ?? Q.correct_option}
+                    timeSpentSec={answerTimeSec}
+                  />
+                )}
+
                 {/* Motivation */}
                 {motivation ? (
                   <motion.div key="motivation-card" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }}>
@@ -2024,18 +2043,17 @@ export default function QuestionViewerClient() {
                 )}
 
                 {isDaily && atLast && selectedOption !== null && (
-                  <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mt-6">
+                  <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} className="mt-6 space-y-6">
                     <Card className="flex flex-col items-center justify-center p-6 text-center ring-1 ring-[var(--rk-mint-300)] bg-[var(--rk-mint-100)] dark:bg-[rgba(134,219,174,.12)]">
                       <div className="flex items-center gap-2">
-                        <span className="text-2xl">🎉</span>
                         <h3 className="text-heading font-bold text-foreground">
-                          {dailySetIndex === 1 ? 'Daily 5 Completed!' : `Revision Set ${dailySetIndex} Completed!`}
+                          {dailySetIndex === 1 ? 'Daily 5 Completed!' : `Set ${dailySetIndex} Completed!`}
                         </h3>
                       </div>
                       <p className="mt-2 max-w-md text-body-sm text-muted-foreground">
                         {dailySetIndex === 1
-                          ? "You crushed today's target! Streak extended and coins added. Ready for a quick 5-question revision round to solidify your rank?"
-                          : `Great consistency! You've solved ${questions.length} questions in this session. Every question puts you ahead in JEE Mains!`}
+                          ? `You finished today's 5 questions (${rookieCoins.toLocaleString('en-IN')} total coins). Check where you stand on the leaderboard below or push into the next 5 questions.`
+                          : `You've completed ${questions.length} questions in this session (${rookieCoins.toLocaleString('en-IN')} total coins). Keep climbing with the next 5 questions.`}
                       </p>
                       <div className="mt-5 flex flex-wrap justify-center gap-3">
                         <Button
@@ -2046,17 +2064,32 @@ export default function QuestionViewerClient() {
                           {loadingNextSet ? (
                             <><Spinner /> Loading next 5…</>
                           ) : (
-                            <>⚡ Solve Next 5 Questions (Quick Revision)</>
+                            <>Next 5 Questions <ArrowRight className="size-4" /></>
                           )}
                         </Button>
                         <Button variant="secondary" onClick={() => router.push('/home')} className="h-10 rounded-control px-5">
                           Back to Home
                         </Button>
-                        <Button variant="ghost" onClick={() => router.push('/explore')} className="h-10 rounded-control px-4">
-                          Explore Chapters
+                        <Button variant="ghost" onClick={() => router.push('/insights')} className="h-10 rounded-control px-4">
+                          View Insights
                         </Button>
                       </div>
                     </Card>
+
+                    {/* Same Leaderboard UI used on /leaderboard, showing updated rank after coins */}
+                    <div>
+                      <div className="mb-3 flex items-center justify-between">
+                        <div>
+                          <h3 className="text-title font-semibold tracking-[-0.015em] text-foreground">
+                            Live Leaderboard
+                          </h3>
+                          <p className="text-meta text-muted-foreground">
+                            Updated standing after earning your Daily Practice coins
+                          </p>
+                        </div>
+                      </div>
+                      <LeaderboardView embedded refreshKey={rookieCoins} />
+                    </div>
                   </motion.div>
                 )}
               </>

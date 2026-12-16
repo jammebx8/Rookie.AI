@@ -291,7 +291,7 @@ export function CompeteResult({
           </div>
 
           <span className="text-xs font-medium text-slate-400 mt-0.5">
-            Score: {userScore}/5
+            Score: {userScore}/{questions.length || 3}
           </span>
         </div>
 
@@ -337,7 +337,7 @@ export function CompeteResult({
           </div>
 
           <span className="text-xs font-medium text-slate-400 mt-0.5">
-            Score: {opponentScore}/5
+            Score: {opponentScore}/{questions.length || 3}
           </span>
         </div>
       </motion.div>

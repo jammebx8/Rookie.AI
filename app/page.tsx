@@ -27,6 +27,44 @@ const EXAM_OPTIONS  = ['JEE Mains', 'JEE Advanced', 'NEET', 'Other'];
 /** Class/exam picked before the Google redirect. The OAuth round-trip reloads
  *  the page, so React state is lost — we stash it here and read it back. */
 const PENDING_KEY = 'rk_pending_profile';
+const PENDING_CHALLENGE_KEY = 'rk_pending_challenge';
+const CHALLENGE_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/;
+
+function readValidChallengeId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return CHALLENGE_ID_RE.test(trimmed) ? trimmed : null;
+}
+
+function getStoredChallengeId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const fromUrl = readValidChallengeId(new URLSearchParams(window.location.search).get('challenge'));
+    if (fromUrl) return fromUrl;
+    return (
+      readValidChallengeId(localStorage.getItem(PENDING_CHALLENGE_KEY)) ||
+      readValidChallengeId(sessionStorage.getItem(PENDING_CHALLENGE_KEY))
+    );
+  } catch {
+    return null;
+  }
+}
+
+function persistChallengeId(challengeId: string | null) {
+  if (typeof window === 'undefined' || !challengeId) return;
+  try { localStorage.setItem(PENDING_CHALLENGE_KEY, challengeId); } catch {}
+  try { sessionStorage.setItem(PENDING_CHALLENGE_KEY, challengeId); } catch {}
+}
+
+function consumePostAuthDestination(): string {
+  const challengeId = getStoredChallengeId();
+  if (challengeId) {
+    try { localStorage.removeItem(PENDING_CHALLENGE_KEY); } catch {}
+    try { sessionStorage.removeItem(PENDING_CHALLENGE_KEY); } catch {}
+    return `/compete?challenge=${encodeURIComponent(challengeId)}`;
+  }
+  return '/home';
+}
 
 type ExamMeta = { name: string; color: string; logo: string; abbr: string; tone: Tone; by: string; subj: string };
 const EXAMS: ExamMeta[] = [
@@ -162,6 +200,8 @@ export default function OnboardingPage() {
   const [selectionError, setSelectionError] = useState(false);
   const [formError, setFormError]           = useState('');
   const [authLoading, setAuthLoading]       = useState(false);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [challengeInfo, setChallengeInfo]   = useState<{ id: string; creatorName?: string } | null>(null);
 
   // profile-completion step
   const [currentUserId, setCurrentUserId] = useState<string | null>(null);
@@ -270,7 +310,7 @@ export default function OnboardingPage() {
     localStorage.setItem('@user', JSON.stringify({ ...user, rookieCoinsEarned: (user.rookieCoinsEarned as number) ?? 0 }));
     localStorage.setItem('@user_onboarded', 'true');
     try { sessionStorage.removeItem(PENDING_KEY); } catch {}
-    router.replace('/home');
+    router.replace(consumePostAuthDestination());
   }, [router]);
 
   const handleGoogleSignIn = useCallback(async (user: User) => {
@@ -292,7 +332,11 @@ export default function OnboardingPage() {
         rookieCoinsEarned: 0,
       };
       const { data: inserted, error: insertError } = await supabase.from('users').insert([newUser]).select().single();
-      if (insertError || !inserted) { setFormError('We couldn’t create your account. Please try again.'); return; }
+      if (insertError || !inserted) {
+        setFormError('We couldn’t create your account. Please try again.');
+        setCheckingSession(false);
+        return;
+      }
 
       if (!inserted.cl || !inserted.exam) {
         localStorage.setItem('@user', JSON.stringify({ ...inserted, rookieCoinsEarned: inserted.rookieCoinsEarned ?? 0 }));
@@ -301,28 +345,76 @@ export default function OnboardingPage() {
         setcl(inserted.cl || pc || '');
         setExam(inserted.exam || pe || '');
         setStep('profile');
+        setCheckingSession(false);
       } else {
         finish(inserted);
       }
     } catch {
       setFormError('Sign-in didn’t complete. Please try again.');
+      setCheckingSession(false);
     } finally {
       setAuthLoading(false);
     }
   }, [finish]);
 
   useEffect(() => {
+    let cancelled = false;
+    const challengeId = getStoredChallengeId();
+    if (challengeId) {
+      persistChallengeId(challengeId);
+      setChallengeInfo({ id: challengeId });
+      fetch(`/api/compete/challenge?id=${encodeURIComponent(challengeId)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!cancelled && d?.challenge?.creatorName) {
+            setChallengeInfo({ id: challengeId, creatorName: d.challenge.creatorName });
+          }
+        })
+        .catch(() => {});
+    }
+
     try {
-      if (localStorage.getItem('@user_onboarded') === 'true') { router.replace('/home'); return; }
+      if (localStorage.getItem('@user_onboarded') === 'true') {
+        router.replace(consumePostAuthDestination());
+        return;
+      }
     } catch {}
+
+    const urlSearch = typeof window !== 'undefined' ? window.location.search : '';
+    const urlHash = typeof window !== 'undefined' ? window.location.hash : '';
+    const hasOAuthReturn =
+      urlSearch.includes('code=') ||
+      urlHash.includes('access_token=') ||
+      urlSearch.includes('error=');
+
+    supabase.auth.getSession().then(async ({ data: { session } }) => {
+      if (cancelled) return;
+      if (session?.user) {
+        await handleGoogleSignIn(session.user);
+      } else if (!hasOAuthReturn) {
+        setCheckingSession(false);
+      }
+    }).catch(() => {
+      if (!cancelled) setCheckingSession(false);
+    });
+
     const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
-      if (event === 'SIGNED_IN' && session?.user) await handleGoogleSignIn(session.user);
-      if (event === 'SIGNED_OUT') {
+      if (cancelled) return;
+      if ((event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && session?.user) {
+        await handleGoogleSignIn(session.user);
+      } else if (event === 'SIGNED_OUT') {
         localStorage.removeItem('@user');
         localStorage.removeItem('@user_onboarded');
+        setCheckingSession(false);
+      } else if (event === 'INITIAL_SESSION' && !session?.user) {
+        setCheckingSession(false);
       }
     });
-    return () => subscription.unsubscribe();
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
   }, [router, handleGoogleSignIn]);
 
   async function signInWithGoogle() {
@@ -332,6 +424,8 @@ export default function OnboardingPage() {
     setAuthLoading(true);
     try {
       sessionStorage.setItem(PENDING_KEY, JSON.stringify({ cl: selectedClass, exam: selectedExam }));
+      const pendingChallenge = getStoredChallengeId();
+      if (pendingChallenge) persistChallengeId(pendingChallenge);
     } catch {}
     try {
       // Same-origin redirect only — never derived from a query param.
@@ -396,6 +490,27 @@ export default function OnboardingPage() {
             </button>
           </div>
         </main>
+      </div>
+    );
+  }
+
+  // ── Checking session (prevent login flash for already logged-in users) ──
+  if (checkingSession) {
+    return (
+      <div
+        className="rk"
+        data-theme={theme}
+        ref={rootRef}
+        style={{
+          minHeight: '100svh',
+          display: 'grid',
+          placeItems: 'center',
+        }}
+      >
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="rk-spin" style={{ width: 22, height: 22 }} aria-hidden="true" />
+          <p className="text-[13px] opacity-70">Opening Rookie…</p>
+        </div>
       </div>
     );
   }
@@ -486,7 +601,25 @@ export default function OnboardingPage() {
             </div>
 
             <div id="start" ref={cardRef} className="rk-card rk-rise d4">
-              <h2 className="rk-card-h">Start practicing free</h2>
+              {challengeInfo && (
+                <div
+                  style={{
+                    marginBottom: 12,
+                    padding: '9px 12px',
+                    borderRadius: 10,
+                    background: 'color-mix(in srgb, var(--rk-sky, #2563eb) 10%, transparent)',
+                    border: '1px solid color-mix(in srgb, var(--rk-sky, #2563eb) 28%, transparent)',
+                    fontSize: 12.5,
+                    fontWeight: 500,
+                    lineHeight: 1.45,
+                  }}
+                >
+                  {challengeInfo.creatorName
+                    ? `${challengeInfo.creatorName} challenged you to a 3-PYQ battle. Sign in below to jump straight into Compete.`
+                    : 'Friend battle invite ready — sign in below to accept the 3-PYQ challenge in Compete.'}
+                </div>
+              )}
+              <h2 className="rk-card-h">{challengeInfo ? 'Sign up to accept the challenge' : 'Start practicing free'}</h2>
               <p className="rk-card-p">Pick two things. Takes about ten seconds.</p>
 
               <ChipGroup label="I’m in" options={CLASS_OPTIONS} value={selectedClass}

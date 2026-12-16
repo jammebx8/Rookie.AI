@@ -3,8 +3,8 @@ import * as React from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
-  Bookmark, BookOpen, ClipboardCheck, Coins, Flame, House, LogOut, Moon, PanelLeftClose, PanelLeftOpen,
-  Sun, Trophy, UserRound, Swords,
+  Bookmark, BookOpen, BrainCircuit, ClipboardCheck, Coins, Flame, House, LogOut, Moon, PanelLeftClose, PanelLeftOpen,
+  Sun, Trophy, UserRound,
 } from 'lucide-react';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarHeader, SidebarInset,
@@ -28,10 +28,12 @@ export type ShellUser = { name?: string | null; email?: string | null; avatar_ur
 const NAV = [
   { label: 'Home', href: '/home', icon: House, match: ['/home'] },
   { label: 'Practice', href: '/explore', icon: BookOpen, match: ['/explore', '/chapterpage'] },
+  { label: 'Insights', href: '/insights', icon: BrainCircuit, match: ['/insights', '/revision'] },
   { label: 'Tests', href: '/tests', icon: ClipboardCheck, match: ['/tests'] },
   { label: 'Bookmarks', href: '/bookmark', icon: Bookmark, match: ['/bookmark'] },
   { label: 'Leaderboard', href: '/leaderboard', icon: Trophy, match: ['/leaderboard'] },
 ];
+const MOBILE_NAV = NAV.filter(n => n.href !== '/insights');
 const isActive = (path: string, match: string[]) => match.some(m => path === m || path.startsWith(m + '/'));
 
 function Tip({ label, children, side = 'right' }: { label: string; children: React.ReactElement; side?: 'right' | 'bottom' | 'top' }) {
@@ -132,7 +134,7 @@ function MobileNav({ path, badge }: { path: string; badge: number }) {
     <nav aria-label="Primary"
       className="fixed inset-x-3 bottom-3 z-40 flex items-center justify-around rounded-card bg-background/90 p-1.5 shadow-[0_10px_30px_-10px_rgba(46,46,46,.25)] ring-1 ring-border backdrop-blur-md md:hidden"
       style={{ marginBottom: 'env(safe-area-inset-bottom)' }}>
-      {NAV.map(n => {
+      {MOBILE_NAV.map(n => {
         const active = isActive(path, n.match);
         return (
           <Link key={n.label} href={n.href}

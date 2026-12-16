@@ -437,47 +437,46 @@ export function computeMatchPlan(userStats: CompeteUserStats): MatchRetentionPla
   const secondLastMatch = history[history.length - 2];
 
   let targetOutcome: 'win' | 'close_win' | 'nailbiter' | 'close_loss' = 'win';
-  let botMistakes: number[] = [1, 3];
+  let botMistakes: number[] = [1];
 
   if (matchesPlayed === 0) {
     targetOutcome = 'win';
-    botMistakes = [1, 3];
+    botMistakes = [1, 2];
   } else if (!lastMatch?.won && !secondLastMatch?.won) {
     targetOutcome = 'win';
-    botMistakes = [0, 2, 4];
+    botMistakes = [0, 2];
   } else if (!lastMatch?.won) {
     targetOutcome = 'close_win';
-    botMistakes = [2, 4];
+    botMistakes = [1];
   } else if (streak >= 3) {
     if (Math.random() > 0.4) {
       targetOutcome = 'nailbiter';
-      botMistakes = [3];
+      botMistakes = [2];
     } else {
       targetOutcome = 'close_loss';
-      botMistakes = [1];
+      botMistakes = [];
     }
   } else {
     targetOutcome = 'close_win';
-    botMistakes = [1, 3];
+    botMistakes = [1];
   }
 
-  // Realistic, varied solve times across a 60s JEE/NEET question timer (14s to 52s)
-  const botTimes = [0, 1, 2, 3, 4].map((idx) => {
+  // Realistic, varied solve times across 3 fast PYQs (12s to 48s)
+  const botTimes = [0, 1, 2].map((idx) => {
     const isMistake = botMistakes.includes(idx);
     const roll = Math.random();
     if (isMistake) {
-      // Either rushed wrong guess (14-22s) or struggled before picking wrong (27-52s)
       return roll < 0.25
-        ? 14 + Math.floor(Math.random() * 9)
-        : 27 + Math.floor(Math.random() * 26);
+        ? 12 + Math.floor(Math.random() * 9)
+        : 24 + Math.floor(Math.random() * 22);
     }
-    if (roll < 0.22) {
-      return 15 + Math.floor(Math.random() * 8); // quick conceptual solve (15-22s)
+    if (roll < 0.25) {
+      return 12 + Math.floor(Math.random() * 8);
     }
-    if (roll < 0.72) {
-      return 23 + Math.floor(Math.random() * 16); // standard multi-step solve (23-38s)
+    if (roll < 0.75) {
+      return 20 + Math.floor(Math.random() * 14);
     }
-    return 39 + Math.floor(Math.random() * 14); // longer calculation (39-52s)
+    return 35 + Math.floor(Math.random() * 13);
   });
 
   return {
@@ -504,7 +503,7 @@ const COMPETE_QUESTION_SELECT =
 const COMPETE_SUBJECTS = ['physics', 'chemistry', 'maths'] as const;
 const RECENT_QIDS_STORAGE_KEY = 'rookie_compete_recent_qids_v1';
 const MAX_RECENT_QIDS = 60;
-const MATCH_QUESTION_COUNT = 5;
+export const MATCH_QUESTION_COUNT = 3;
 const SORT_COLUMNS = ['id', 'question_id', 'exam_shift'] as const;
 
 /** Fisher-Yates shuffle returning a new array */

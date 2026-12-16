@@ -1,0 +1,543 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { motion } from 'framer-motion';
+import {
+  AlertCircle,
+  ArrowRight,
+  BrainCircuit,
+  CheckCircle2,
+  Gauge,
+  RefreshCw,
+  Sparkles,
+  Target,
+  Timer,
+  Zap,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Bar,
+  Card,
+  CardHead,
+  Chip,
+  EmptyState,
+  ListRow,
+  Meta,
+  Metric,
+  Page,
+  PageHeader,
+  Row,
+  Section,
+  Skeleton,
+  Tag,
+} from '@/components/rookie/ui';
+import { supabase } from '@/public/src/utils/supabase';
+import type {
+  MistakePattern,
+  StudentInsightsResponse,
+  TopicMasteryItem,
+} from '@/lib/insightsEngine';
+
+const SUBJECT_FILTERS = ['All', 'Physics', 'Chemistry', 'Maths'] as const;
+
+function mistakeTone(
+  type: MistakePattern['mistakeType']
+): 'warning' | 'wrong' | 'blue' | 'neutral' {
+  if (type === 'Impulsive Guessing (<6s)') return 'warning';
+  if (type === 'Core Concept Gap' || type === 'Multi-Concept Trap') return 'wrong';
+  if (type === 'Calculation / Method Drift') return 'blue';
+  return 'neutral';
+}
+
+export default function InsightsPage() {
+  const router = useRouter();
+  const [data, setData] = useState<StudentInsightsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [subjectFilter, setSubjectFilter] =
+    useState<(typeof SUBJECT_FILTERS)[number]>('All');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'weak' | 'mastered'>('all');
+
+  const fetchInsights = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.access_token) {
+        router.replace('/');
+        return;
+      }
+      const res = await fetch('/api/insights', {
+        headers: { Authorization: `Bearer ${session.access_token}` },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = (await res.json()) as StudentInsightsResponse;
+        setData(json);
+      }
+    } catch {
+      // non-fatal
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [router]);
+
+  useEffect(() => {
+    void fetchInsights(false);
+    const onUpdate = () => void fetchInsights(true);
+    window.addEventListener('rookie:attempt-recorded', onUpdate);
+    return () => window.removeEventListener('rookie:attempt-recorded', onUpdate);
+  }, [fetchInsights]);
+
+  const startTargetedPractice = (params: {
+    chapter: string;
+    subject: string;
+    topic: string;
+    qids?: string[];
+  }) => {
+    const qs = new URLSearchParams({
+      chapter: params.chapter,
+      subject: params.subject,
+      topic: params.topic,
+    });
+    if (params.qids && params.qids.length > 0) {
+      qs.set('qids', params.qids.slice(0, 10).join(','));
+    }
+    router.push(`/insights/practice?${qs.toString()}`);
+  };
+
+  const filteredTopics = useMemo(() => {
+    if (!data) return [];
+    return data.allTopics.filter((t) => {
+      if (subjectFilter !== 'All') {
+        const sLower = t.subject.toLowerCase();
+        if (subjectFilter === 'Physics' && !sLower.includes('phys')) return false;
+        if (subjectFilter === 'Chemistry' && !sLower.includes('chem')) return false;
+        if (subjectFilter === 'Maths' && !sLower.includes('math')) return false;
+      }
+      if (statusFilter === 'weak') return t.status === 'weak' || t.genuineWrong + t.guessedWrong > 0;
+      if (statusFilter === 'mastered') return t.status === 'mastered';
+      return true;
+    });
+  }, [data, subjectFilter, statusFilter]);
+
+  const filteredPatterns = useMemo(() => {
+    if (!data) return [];
+    if (subjectFilter === 'All') return data.patterns;
+    return data.patterns.filter((p) => {
+      const sLower = p.subject.toLowerCase();
+      if (subjectFilter === 'Physics') return sLower.includes('phys');
+      if (subjectFilter === 'Chemistry') return sLower.includes('chem');
+      return sLower.includes('math');
+    });
+  }, [data, subjectFilter]);
+
+  if (loading) {
+    return (
+      <Page className="pb-10">
+        <PageHeader
+          title="Performance Insights"
+          sub="Analyzing your attempts, solve times, and wrong-question embeddings…"
+        />
+        <Row className="mt-8 md:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Card key={i}>
+              <Skeleton className="h-24 w-full" />
+            </Card>
+          ))}
+        </Row>
+        <div className="mt-8 space-y-4">
+          <Skeleton className="h-44 w-full rounded-card" />
+          <Skeleton className="h-56 w-full rounded-card" />
+        </div>
+      </Page>
+    );
+  }
+
+  if (!data || data.summary.totalAttempts === 0) {
+    return (
+      <Page className="pb-10">
+        <PageHeader
+          title="Performance Insights"
+          sub="Guess vs genuine tracking, embedding mistake patterns, and topic-level mastery."
+        />
+        <div className="mt-8">
+          <EmptyState
+            icon={BrainCircuit}
+            title="No attempt history yet"
+            sub="Solve a few JEE PYQs in Practice, Daily Practice, or Tests. We will classify <6s guesses vs genuine solves, cluster your wrong embeddings, and pinpoint weak topics."
+            action={
+              <Button onClick={() => router.push('/explore')} className="h-10 rounded-control px-5">
+                Start practicing <ArrowRight className="size-4" />
+              </Button>
+            }
+          />
+        </div>
+      </Page>
+    );
+  }
+
+  const { summary, recentMistakes } = data;
+
+  return (
+    <Page className="pb-12">
+      <PageHeader
+        title="Performance Insights"
+        sub={summary.headlineInsight}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-9 rounded-control px-3.5"
+              onClick={() => void fetchInsights(true)}
+              disabled={refreshing}
+            >
+              <RefreshCw className={`size-4 ${refreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </Button>
+            {data.weakTopics[0] && (
+              <Button
+                size="sm"
+                className="h-9 rounded-control px-4"
+                onClick={() =>
+                  startTargetedPractice({
+                    chapter: data.weakTopics[0].chapter,
+                    subject: data.weakTopics[0].subject,
+                    topic: data.weakTopics[0].topic,
+                    qids: data.weakTopics[0].wrongQuestionIds,
+                  })
+                }
+              >
+                Fix weakest topic <ArrowRight className="size-4" />
+              </Button>
+            )}
+          </div>
+        }
+      />
+
+      {/* ── Top Metric Row: Genuine vs Guessed + Mastery ── */}
+      <Row className="mt-8 md:grid-cols-4">
+        <Metric
+          icon={Target}
+          label="Genuine accuracy"
+          text="Accuracy on questions where you spent ≥6 seconds solving."
+          value={`${summary.genuineAccuracyPct}%`}
+        >
+          <Meta>
+            {summary.genuineCorrect}/{summary.genuineAttempts} genuine solves (≥6s)
+          </Meta>
+        </Metric>
+
+        <Metric
+          icon={Zap}
+          label="Guessed (<6s)"
+          text="Questions answered in under 6 seconds — flagged as guesses."
+          value={`${summary.guessRatePct}%`}
+        >
+          <Meta>
+            {summary.guessedAttempts} guesses · {summary.guessedWrong} wrong ({summary.guessAccuracyPct}% acc)
+          </Meta>
+        </Metric>
+
+        <Metric
+          icon={Gauge}
+          label="Topic mastery"
+          text="Confidence-weighted mastery across attempted JEE syllabus topics."
+          value={`${summary.overallMasteryPct}%`}
+        >
+          <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary"
+              style={{ width: `${summary.overallMasteryPct}%` }}
+            />
+          </div>
+        </Metric>
+
+        <Metric
+          icon={AlertCircle}
+          label="Weak topics"
+          text="Syllabus topics with recurring genuine misses or low mastery."
+          value={summary.weakTopicsCount}
+        >
+          <Meta>
+            {summary.patternsDetectedCount} mistake pattern{summary.patternsDetectedCount === 1 ? '' : 's'} detected
+          </Meta>
+        </Metric>
+      </Row>
+
+      {/* ── Subject Filter Chips ── */}
+      <div className="mt-8 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          {SUBJECT_FILTERS.map((subj) => (
+            <Chip
+              key={subj}
+              active={subjectFilter === subj}
+              onClick={() => setSubjectFilter(subj)}
+            >
+              {subj}
+            </Chip>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Chip active={statusFilter === 'all'} onClick={() => setStatusFilter('all')}>
+            All topics ({data.allTopics.length})
+          </Chip>
+          <Chip active={statusFilter === 'weak'} onClick={() => setStatusFilter('weak')}>
+            Weakness focus ({data.weakTopics.length})
+          </Chip>
+          <Chip active={statusFilter === 'mastered'} onClick={() => setStatusFilter('mastered')}>
+            Mastered ({summary.masteredTopicsCount})
+          </Chip>
+        </div>
+      </div>
+
+      {/* ── Embedding-Based Mistake Pattern Recognition ── */}
+      <Section
+        title="Mistake patterns detected"
+        text="We compare 384-dim question embeddings of your wrong attempts to spot recurring traps and diagnose what is going wrong."
+      >
+        {filteredPatterns.length === 0 ? (
+          <Card>
+            <Meta>
+              No recurring wrong-question clusters found for this filter yet. Keep solving PYQs to surface patterns.
+            </Meta>
+          </Card>
+        ) : (
+          <div className="grid gap-4 md:grid-cols-2">
+            {filteredPatterns.map((pat, i) => (
+              <motion.div
+                key={pat.id}
+                initial={{ opacity: 0, y: 8 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: i * 0.04, duration: 0.25 }}
+                className="flex"
+              >
+                <Card className="flex w-full flex-col justify-between gap-4 p-5 hover:shadow-none">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Tag tone={mistakeTone(pat.mistakeType)}>{pat.mistakeType}</Tag>
+                      <div className="flex items-center gap-1.5">
+                        <Tag tone="neutral" className="tabular-nums">
+                          {pat.wrongCount} miss{pat.wrongCount === 1 ? '' : 'es'}
+                        </Tag>
+                        {pat.cohesionPct > 0 && pat.wrongCount > 1 && (
+                          <Tag tone="blue" className="tabular-nums">
+                            {pat.cohesionPct}% similarity
+                          </Tag>
+                        )}
+                      </div>
+                    </div>
+
+                    <h3 className="mt-3 text-title font-semibold tracking-[-0.015em] text-foreground">
+                      {pat.whatYouGetWrong}
+                    </h3>
+
+                    <p className="mt-2 text-body-sm leading-relaxed text-foreground/90">
+                      {pat.diagnosis}
+                    </p>
+
+                    <div className="mt-3 rounded-control bg-muted px-3.5 py-2.5">
+                      <p className="text-caption font-semibold uppercase tracking-wide text-muted-foreground">
+                        How to fix this
+                      </p>
+                      <p className="mt-0.5 text-body-sm text-foreground">{pat.actionTip}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                    <div className="flex flex-wrap items-center gap-2 text-meta text-muted-foreground tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <Timer className="size-3.5" /> {pat.avgTimeSec}s avg
+                      </span>
+                      {pat.guessedWrongCount > 0 && (
+                        <span>· {pat.guessedWrongCount} guessed &lt;6s</span>
+                      )}
+                      {pat.avgCrowdAccuracyPct !== null && (
+                        <span>· {pat.avgCrowdAccuracyPct}% peer accuracy</span>
+                      )}
+                    </div>
+
+                    <Button
+                      size="sm"
+                      className="h-9 rounded-control px-4"
+                      onClick={() =>
+                        startTargetedPractice({
+                          chapter: pat.chapter,
+                          subject: pat.subject,
+                          topic: pat.topic,
+                          qids: pat.sampleQuestionIds,
+                        })
+                      }
+                    >
+                      Practice Pattern <ArrowRight className="size-4" />
+                    </Button>
+                  </div>
+                </Card>
+              </motion.div>
+            ))}
+          </div>
+        )}
+      </Section>
+
+      {/* ── Pinpointed Syllabus Topic Mastery & Weaknesses ── */}
+      <Section
+        title="Syllabus topic mastery"
+        text="Click any topic to drill targeted JEE PYQs mapped to that exact sub-topic."
+      >
+        <Card className="p-4 sm:p-5">
+          {filteredTopics.length === 0 ? (
+            <Meta>No topics match the current filter.</Meta>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {filteredTopics.map((topic: TopicMasteryItem) => {
+                const barTone =
+                  topic.masteryPct < 45
+                    ? 'danger'
+                    : topic.masteryPct < 75
+                    ? 'warning'
+                    : 'success';
+                const tagTone =
+                  topic.masteryPct < 45
+                    ? 'wrong'
+                    : topic.masteryPct < 75
+                    ? 'warning'
+                    : 'right';
+
+                return (
+                  <ListRow
+                    key={topic.id}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() =>
+                      startTargetedPractice({
+                        chapter: topic.chapter,
+                        subject: topic.subject,
+                        topic: topic.topic,
+                        qids: topic.wrongQuestionIds,
+                      })
+                    }
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        startTargetedPractice({
+                          chapter: topic.chapter,
+                          subject: topic.subject,
+                          topic: topic.topic,
+                          qids: topic.wrongQuestionIds,
+                        });
+                      }
+                    }}
+                    className="cursor-pointer flex-col items-stretch gap-2.5 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-body-sm font-semibold text-foreground">
+                          {topic.shortTopic}
+                        </span>
+                        <Tag tone={tagTone} className="tabular-nums">
+                          {topic.masteryPct}% mastery
+                        </Tag>
+                        <Meta>
+                          {topic.subject} · {topic.chapter}
+                        </Meta>
+                      </div>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-meta text-muted-foreground tabular-nums">
+                        <span>{topic.weaknessReason}</span>
+                        <span>·</span>
+                        <span>
+                          {topic.genuineCorrect}/{topic.genuineAttempts} genuine right
+                        </span>
+                        {topic.guessedAttempts > 0 && (
+                          <Tag tone="warning" className="tabular-nums">
+                            {topic.guessedAttempts} guessed (&lt;6s)
+                          </Tag>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 sm:w-56 sm:shrink-0">
+                      <Bar value={topic.masteryPct} tone={barTone} className="flex-1" />
+                      <Button
+                        size="sm"
+                        variant={topic.status === 'weak' ? 'default' : 'secondary'}
+                        className="h-8 shrink-0 rounded-control px-3"
+                        tabIndex={-1}
+                      >
+                        Practice <ArrowRight className="size-3.5" />
+                      </Button>
+                    </div>
+                  </ListRow>
+                );
+              })}
+            </div>
+          )}
+        </Card>
+      </Section>
+
+      {/* ── Recent Mistakes Log (Guessed vs Genuine) ── */}
+      {recentMistakes.length > 0 && (
+        <Section
+          title="Recent mistakes breakdown"
+          text="Every wrong attempt classified by whether you guessed (<6s) or solved genuinely (≥6s)."
+        >
+          <Card className="p-4 sm:p-5">
+            <div className="flex flex-col gap-2">
+              {recentMistakes.map((m, idx) => (
+                <ListRow
+                  key={`${m.questionId}_${idx}`}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    startTargetedPractice({
+                      chapter: m.chapter,
+                      subject: m.subject,
+                      topic: m.topic,
+                      qids: [m.questionId],
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      startTargetedPractice({
+                        chapter: m.chapter,
+                        subject: m.subject,
+                        topic: m.topic,
+                        qids: [m.questionId],
+                      });
+                    }
+                  }}
+                  className="cursor-pointer flex-col items-stretch gap-2 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Tag tone={m.isGuessed ? 'warning' : 'wrong'} className="tabular-nums">
+                        {m.isGuessed ? `Guessed (${m.timeSec}s)` : `Genuine miss (${m.timeSec}s)`}
+                      </Tag>
+                      <span className="text-body-sm font-semibold text-foreground">
+                        {m.chapter} · {m.shortTopic}
+                      </span>
+                    </div>
+                    {m.snippet && (
+                      <p className="mt-1 truncate text-meta text-muted-foreground">{m.snippet}</p>
+                    )}
+                  </div>
+
+                  <span className="inline-flex shrink-0 items-center gap-1 text-label font-semibold text-primary">
+                    Drill similar <Sparkles className="size-3.5" />
+                  </span>
+                </ListRow>
+              ))}
+            </div>
+          </Card>
+        </Section>
+      )}
+    </Page>
+  );
+}

@@ -12,6 +12,7 @@ import 'katex/dist/katex.min.css';
 import { renderContent } from '../../../components/renderContent';
 import { fetchRecommended as fetchRecommendedQ, updateAbilityVector } from '../../../../lib/recommendation';
 import { notifyAttemptRecorded } from '@/components/rookie/GlobalPhoneGate';
+import { WrongConceptCard } from '@/components/rookie/WrongConceptCard';
 import { checkAndConsumeDailySolutionQuota } from '@/lib/dailyLimit';
 import { recordTrialActiveDay } from '@/lib/userTier';
 import { updateStreak } from '../../../../public/src/utils/streakUtils';
@@ -32,10 +33,12 @@ export function RecommendedQuestionCard() {
   const [errored, setErrored]                     = useState(false);
   const [selectedOption, setSelectedOption]       = useState<string | null>(null);
   const [isCorrect, setIsCorrect]                 = useState<boolean | null>(null);
+  const [answerTimeSec, setAnswerTimeSec]         = useState<number>(0);
   const [bookmarked, setBookmarked]               = useState(false);
   // random users who have attempted this question
   const [attemptUsers, setAttemptUsers]           = useState<{ id: string; name: string; avatar_url: string | null }[]>([]);
   const [attemptCount, setAttemptCount]           = useState<number>(0);
+  const questionShownAtRef = React.useRef<number>(Date.now());
   const router = useRouter();
 
   // ── Load question + random attempters ───────────────────────────────────
@@ -49,6 +52,7 @@ export function RecommendedQuestionCard() {
         const q = await fetchRecommendedQ(user.id, []);
         if (!q) { setErrored(true); setLoading(false); return; }
         setQuestion(q);
+        questionShownAtRef.current = Date.now();
 
         // Check bookmark state
         try {
@@ -84,6 +88,8 @@ export function RecommendedQuestionCard() {
   // ── Handle answer ────────────────────────────────────────────────────────
   const handleOptionClick = async (optKey: string) => {
     if (selectedOption !== null || !question) return;
+    const elapsed = Math.max(1, Math.floor((Date.now() - questionShownAtRef.current) / 1000));
+    setAnswerTimeSec(elapsed);
     setSelectedOption(optKey);
 
     // correct_option is always present in the DB
@@ -105,7 +111,7 @@ export function RecommendedQuestionCard() {
       if (user) {
         supabase.from('attempts').insert({
           student_id: user.id, question_id: question.question_id,
-          correct, time_taken_sec: 0,
+          correct, time_taken_sec: elapsed,
         }).then(() => { notifyAttemptRecorded(); });
         updateAbilityVector(user.id, question.question_id, correct);
       }
@@ -260,6 +266,19 @@ export function RecommendedQuestionCard() {
           {selectedOption ? 'See solution' : 'Solve now'} <ArrowRight />
         </Button>
       </div>
+
+      {answered && isCorrect === false && (
+        <WrongConceptCard
+          className="mt-4"
+          questionId={question.question_id}
+          questionText={question.question_text}
+          solution={question.solution}
+          subject={question.subject}
+          chapter={question.chapter}
+          correctOption={question.correct_option}
+          timeSpentSec={answerTimeSec}
+        />
+      )}
     </Card>
   );
 }

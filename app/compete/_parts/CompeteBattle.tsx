@@ -39,15 +39,19 @@ export function CompeteBattle({
   userCoins = 0,
   onBattleFinished,
 }: CompeteBattleProps) {
-  const safeQuestions = questions && questions.length > 0 ? questions : CURATED_COMPETE_QUESTIONS;
+  const safeQuestions = (questions && questions.length > 0 ? questions : CURATED_COMPETE_QUESTIONS).slice(0, 3);
 
   const [currentIdx, setCurrentIdx] = useState(0);
   const [userScore, setUserScore] = useState(0);
   const [opponentScore, setOpponentScore] = useState(0);
 
-  // 5 question tracking
-  const [userAnswers, setUserAnswers] = useState<(boolean | null)[]>([null, null, null, null, null]);
-  const [opponentAnswers, setOpponentAnswers] = useState<(boolean | null)[]>([null, null, null, null, null]);
+  // Dynamic question tracking (3 fast chapter-tagged PYQs)
+  const [userAnswers, setUserAnswers] = useState<(boolean | null)[]>(() =>
+    Array.from({ length: safeQuestions.length }, () => null)
+  );
+  const [opponentAnswers, setOpponentAnswers] = useState<(boolean | null)[]>(() =>
+    Array.from({ length: safeQuestions.length }, () => null)
+  );
   const [userTimes, setUserTimes] = useState<number[]>([]);
 
   // Current question states
@@ -333,11 +337,11 @@ export function CompeteBattle({
                 {userIsLeading && <Crown className="size-3 text-amber-400 fill-amber-400" />}
               </div>
 
-              {/* 5 Capsules for You */}
+              {/* Question Capsules for You */}
               <div className="mt-1 flex items-center gap-1 sm:gap-1.5">
-                {[0, 1, 2, 3, 4].map((idx) => {
-                  const state = userAnswers[idx];
-                  const isCurrent = idx === currentIdx;
+                {safeQuestions.map((_, capIdx) => {
+                  const state = userAnswers[capIdx];
+                  const isCurrent = capIdx === currentIdx;
 
                   let bgClass = 'bg-slate-700/60 border border-slate-600/40';
                   if (state === true) bgClass = 'bg-emerald-500 shadow-[0_0_8px_#10b981]';
@@ -347,8 +351,8 @@ export function CompeteBattle({
 
                   return (
                     <div
-                      key={idx}
-                      className={`h-2 sm:h-2.5 w-4 sm:w-7 rounded-full transition-all duration-300 ${bgClass}`}
+                      key={capIdx}
+                      className={`h-2 sm:h-2.5 w-6 sm:w-9 rounded-full transition-all duration-300 ${bgClass}`}
                     />
                   );
                 })}
@@ -369,7 +373,7 @@ export function CompeteBattle({
               <span>{timer}s</span>
             </div>
             <span className="text-[9px] sm:text-[10px] text-slate-400 mt-0.5 uppercase tracking-wider font-semibold">
-              Question {currentIdx + 1} of 5
+              Question {currentIdx + 1} of {safeQuestions.length}
             </span>
           </div>
 
@@ -381,11 +385,11 @@ export function CompeteBattle({
                 <span className="text-xs sm:text-base font-bold text-white">{opponent.name}</span>
               </div>
 
-              {/* 5 Capsules for Opponent */}
+              {/* Question Capsules for Opponent */}
               <div className="mt-1 flex items-center gap-1 sm:gap-1.5 flex-row-reverse">
-                {[0, 1, 2, 3, 4].map((idx) => {
-                  const state = opponentAnswers[idx];
-                  const isCurrent = idx === currentIdx;
+                {safeQuestions.map((_, capIdx) => {
+                  const state = opponentAnswers[capIdx];
+                  const isCurrent = capIdx === currentIdx;
 
                   let bgClass = 'bg-slate-700/60 border border-slate-600/40';
                   if (state === true) bgClass = 'bg-emerald-500 shadow-[0_0_8px_#10b981]';
@@ -395,8 +399,8 @@ export function CompeteBattle({
 
                   return (
                     <div
-                      key={idx}
-                      className={`h-2 sm:h-2.5 w-4 sm:w-7 rounded-full transition-all duration-300 ${bgClass}`}
+                      key={capIdx}
+                      className={`h-2 sm:h-2.5 w-6 sm:w-9 rounded-full transition-all duration-300 ${bgClass}`}
                     />
                   );
                 })}
@@ -464,12 +468,19 @@ export function CompeteBattle({
         className="relative w-full my-auto rounded-3xl bg-white text-slate-900 shadow-2xl p-5 sm:p-7 md:p-8 border border-slate-100 dark:bg-[#12182b] dark:text-slate-100 dark:border-white/10 z-20"
       >
         {/* Header tags */}
-        <div className="flex items-center justify-between mb-3 text-xs">
-          <span className="font-extrabold text-sky-600 dark:text-sky-400 uppercase tracking-wider">
-            Question {currentIdx + 1}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-extrabold text-sky-600 dark:text-sky-400 uppercase tracking-wider">
+              PYQ {currentIdx + 1} / {safeQuestions.length}
+            </span>
+            {currentQ.exam_shift && (
+              <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
+                {currentQ.exam_shift.split('_').join(' ')}
+              </span>
+            )}
+          </div>
           <span className="rounded-full bg-slate-100 dark:bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-            {currentQ.subject || 'Science'} · {currentQ.chapter || 'Core Concepts'}
+            {currentQ.subject || 'Physics'} · {currentQ.chapter || 'Core Concepts'}
           </span>
         </div>
 
