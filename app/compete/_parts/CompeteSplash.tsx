@@ -212,24 +212,9 @@ export function CompeteSplash({
           <ChevronRight className="size-5 transition group-hover:translate-x-1" />
         </button>
 
-        <button
-          type="button"
-          onClick={handleChallengeClick}
-          disabled={creatingChallenge}
-          className="flex w-full items-center justify-center gap-2.5 rounded-2xl bg-white/10 hover:bg-white/15 border border-white/15 px-6 py-3.5 text-sm sm:text-base font-semibold text-white transition hover:scale-[1.01] active:scale-[0.99] disabled:opacity-70"
-        >
-          {creatingChallenge ? (
-            <>
-              <Loader2 className="size-4 animate-spin text-sky-300" />
-              <span>Creating challenge link…</span>
-            </>
-          ) : (
-            <>
-              <Users className="size-4 text-sky-300" />
-              <span>Challenge a Friend</span>
-            </>
-          )}
-        </button>
+ ///challenge link button component removed/////////////////////////////
+
+ 
       </motion.div>
 
       {/* Friend Challenge Link Modal — Dropper design system, single Share action */}
