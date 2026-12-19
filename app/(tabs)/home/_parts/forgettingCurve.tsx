@@ -179,7 +179,13 @@ export function ForgettingCurveSection() {
   const topWeaknesses = weakTopics.slice(0, 4);
   const topPattern = patterns[0] ?? null;
 
-  const openTargetedPractice = async (chapter: string, topic: string, qids: string[]) => {
+  const openTargetedPractice = async (
+    chapter: string,
+    subject: string,
+    topic: string,
+    qids: string[],
+    topicId?: string | null
+  ) => {
     const tier = await fetchUserTier(true);
     if (!tier.hasFullAccess) {
       setLocked(true);
@@ -190,9 +196,11 @@ export function ForgettingCurveSection() {
     void track('insights_drill_started', {
       feature: 'insights',
       chapter,
-      metadata: { source: 'home', topic },
+      subject,
+      metadata: { source: 'home', topic, topic_id: topicId ?? undefined },
     });
-    const qs = new URLSearchParams({ chapter, topic });
+    const qs = new URLSearchParams({ chapter, subject, topic });
+    if (topicId) qs.set('topicId', topicId);
     if (qids.length > 0) qs.set('qids', qids.slice(0, 8).join(','));
     router.push(`/insights/practice?${qs.toString()}`);
   };
@@ -237,12 +245,12 @@ export function ForgettingCurveSection() {
                   role="button"
                   tabIndex={0}
                   onClick={() =>
-                    void openTargetedPractice(w.chapter, w.topic, w.wrongQuestionIds)
+                    void openTargetedPractice(w.chapter, w.subject, w.topic, w.wrongQuestionIds, w.topicId)
                   }
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      void openTargetedPractice(w.chapter, w.topic, w.wrongQuestionIds);
+                      void openTargetedPractice(w.chapter, w.subject, w.topic, w.wrongQuestionIds, w.topicId);
                     }
                   }}
                   className="cursor-pointer flex-col items-stretch gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between"

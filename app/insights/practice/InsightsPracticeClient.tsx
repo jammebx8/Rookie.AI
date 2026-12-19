@@ -49,6 +49,7 @@ export default function InsightsPracticeClient() {
   const chapter = sp.get('chapter') || '';
   const subject = sp.get('subject') || '';
   const topic = sp.get('topic') || '';
+  const topicId = sp.get('topicId') || '';
   const qids = sp.get('qids') || '';
 
   const { hasFullAccess, loaded: tierLoaded, refresh: refreshTier } = useUserTier();
@@ -108,6 +109,7 @@ export default function InsightsPracticeClient() {
       if (chapter) qs.set('chapter', chapter);
       if (subject) qs.set('subject', subject);
       if (topic) qs.set('topic', topic);
+      if (topicId) qs.set('topicId', topicId);
       if (qids) qs.set('qids', qids);
 
       const [res, userRow] = await Promise.all([
@@ -141,7 +143,7 @@ export default function InsightsPracticeClient() {
     } finally {
       setLoading(false);
     }
-  }, [chapter, subject, topic, qids, router, tierLoaded, hasFullAccess, refreshTier]);
+  }, [chapter, subject, topic, topicId, qids, router, tierLoaded, hasFullAccess, refreshTier]);
 
   useEffect(() => {
     void loadQuestions();

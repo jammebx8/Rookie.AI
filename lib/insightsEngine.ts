@@ -27,6 +27,7 @@ export interface RawAttemptRecord {
 export interface EnrichedAttempt extends RawAttemptRecord {
   unitName: string;
   topic: string;
+  topicId?: string | null;
   isGuessed: boolean;
   embedding: number[] | null;
   crowdCorrectPct: number | null;
@@ -50,6 +51,7 @@ export interface MistakePattern {
   subject: string;
   chapter: string;
   topic: string;
+  topicId?: string | null;
   shortTopic: string;
   wrongCount: number;
   guessedWrongCount: number;
@@ -63,6 +65,7 @@ export interface MistakePattern {
 
 export interface TopicMasteryItem {
   id: string;
+  topicId?: string | null;
   subject: string;
   chapter: string;
   unitName: string;
@@ -351,12 +354,16 @@ function buildMistakePatterns(wrongAttempts: EnrichedAttempt[]): MistakePattern[
         : null;
 
     // Dominant subject, chapter, and syllabus topic in cluster
-    const topicCounts = new Map<string, { count: number; subject: string; chapter: string; topic: string }>();
+    const topicCounts = new Map<string, { count: number; subject: string; chapter: string; topic: string; topicId: string | null }>();
     for (const it of items) {
       const k = `${it.chapter}::${it.topic}`;
       const cur = topicCounts.get(k);
-      if (cur) cur.count++;
-      else topicCounts.set(k, { count: 1, subject: it.subject, chapter: it.chapter, topic: it.topic });
+      if (cur) {
+        cur.count++;
+        if (!cur.topicId && it.topicId) cur.topicId = it.topicId;
+      } else {
+        topicCounts.set(k, { count: 1, subject: it.subject, chapter: it.chapter, topic: it.topic, topicId: it.topicId ?? null });
+      }
     }
     const dominant = Array.from(topicCounts.values()).sort((a, b) => b.count - a.count)[0];
     const uniqueChapters = Array.from(new Set(items.map((i) => i.chapter)));
@@ -416,6 +423,7 @@ function buildMistakePatterns(wrongAttempts: EnrichedAttempt[]): MistakePattern[
       subject: dominant.subject,
       chapter: dominant.chapter,
       topic: dominant.topic,
+      topicId: dominant.topicId,
       shortTopic: shortT,
       wrongCount: items.length,
       guessedWrongCount,
@@ -475,6 +483,7 @@ export function buildStudentInsights(attempts: EnrichedAttempt[]): StudentInsigh
   const topicMap = new Map<
     string,
     {
+      topicId: string | null;
       subject: string;
       chapter: string;
       unitName: string;
@@ -515,6 +524,7 @@ export function buildStudentInsights(attempts: EnrichedAttempt[]): StudentInsigh
     let entry = topicMap.get(key);
     if (!entry) {
       entry = {
+        topicId: a.topicId ?? null,
         subject: a.subject,
         chapter: a.chapter,
         unitName: a.unitName,
@@ -531,6 +541,8 @@ export function buildStudentInsights(attempts: EnrichedAttempt[]): StudentInsigh
         wrongQuestionIds: new Set<string>(),
       };
       topicMap.set(key, entry);
+    } else if (!entry.topicId && a.topicId) {
+      entry.topicId = a.topicId;
     }
 
     entry.totalAttempts++;
@@ -569,6 +581,7 @@ export function buildStudentInsights(attempts: EnrichedAttempt[]): StudentInsigh
 
     return {
       id: key,
+      topicId: t.topicId,
       subject: t.subject,
       chapter: t.chapter,
       unitName: t.unitName,
@@ -723,10 +736,28 @@ export function buildStudentInsights(attempts: EnrichedAttempt[]): StudentInsigh
   };
 }
 
+export function blendEmbeddings(
+  primary: number[] | null | undefined,
+  secondary: number[] | null | undefined,
+  primaryWeight = 0.62
+): number[] | null {
+  if (primary && secondary && primary.length > 0 && primary.length === secondary.length) {
+    const w1 = primaryWeight;
+    const w2 = 1 - primaryWeight;
+    const blended = primary.map((v, i) => v * w1 + secondary[i] * w2);
+    const norm = Math.sqrt(blended.reduce((acc, x) => acc + x * x, 0));
+    return norm > 0 ? blended.map((x) => x / norm) : blended;
+  }
+  if (primary && primary.length > 0) return primary;
+  if (secondary && secondary.length > 0) return secondary;
+  return null;
+}
+
 /**
- * Ranks candidate questions for targeted weakness practice by combining:
- *   1. Embedding cosine similarity against the student's wrong-question centroid
- *   2. Syllabus topic keyword relevance (e.g. "Potentiometer" inside Current Electricity)
+ * Ranks candidate questions for targeted weakness/topic practice using 384-dim embeddings:
+ *   1. Semantic cosine similarity against `syllabus_topic_embeddings` vector (`topicEmbedding`)
+ *   2. Cosine similarity against the student's wrong-question centroid (`wrongEmbeddings`)
+ *   3. Falls back to keyword matching ONLY when embeddings are missing on topic or candidates
  */
 export function rankTargetedQuestions<
   T extends {
@@ -738,26 +769,38 @@ export function rankTargetedQuestions<
 >(params: {
   candidates: T[];
   wrongEmbeddings: number[][];
+  topicEmbedding?: number[] | null;
   topic?: string | null;
   excludeIds: Set<string>;
   limit?: number;
 }): T[] {
-  const { candidates, wrongEmbeddings, topic, excludeIds, limit = 10 } = params;
-  const centroid = averageEmbeddings(wrongEmbeddings);
-  const terms = topic ? getTopicSearchTerms(topic) : [];
+  const { candidates, wrongEmbeddings, topicEmbedding = null, topic, excludeIds, limit = 10 } = params;
+  const wrongCentroid = averageEmbeddings(wrongEmbeddings);
+  const queryEmbedding = blendEmbeddings(topicEmbedding, wrongCentroid, 0.62);
+  const terms = !queryEmbedding && topic ? getTopicSearchTerms(topic) : [];
 
   const scored = candidates
     .filter((q) => !excludeIds.has(q.question_id))
     .map((q) => {
       const emb = parseEmbedding(q.embedding);
-      const simScore = centroid && emb ? cosineSimilarity(centroid, emb) : 0;
 
+      if (queryEmbedding && emb) {
+        const topicSim = topicEmbedding ? cosineSimilarity(topicEmbedding, emb) : 0;
+        const wrongSim = wrongCentroid ? cosineSimilarity(wrongCentroid, emb) : 0;
+        const combinedSim =
+          topicEmbedding && wrongCentroid
+            ? topicSim * 0.62 + wrongSim * 0.38
+            : cosineSimilarity(queryEmbedding, emb);
+        return { q, score: combinedSim };
+      }
+
+      // Fallback only if embeddings are absent
       let keywordScore = 0;
-      if (terms.length > 0) {
+      const fallbackTerms = terms.length > 0 ? terms : topic ? getTopicSearchTerms(topic) : [];
+      if (fallbackTerms.length > 0) {
         const hay = `${q.question_text || ''} ${q.solution || ''}`.toLowerCase();
-        for (const t of terms) {
+        for (const t of fallbackTerms) {
           if (hay.includes(t)) {
-            // Specific subtopic terms like 'potentiometer' get strong boost
             keywordScore += t.length >= 7 ? 0.35 : 0.15;
           }
         }
@@ -765,7 +808,7 @@ export function rankTargetedQuestions<
 
       return {
         q,
-        score: simScore * 1.2 + Math.min(1.5, keywordScore),
+        score: Math.min(1.5, keywordScore) - 1, // Keep embedding-matched candidates ranked above fallback
       };
     });
 

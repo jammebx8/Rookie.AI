@@ -8,9 +8,16 @@ import {
   SUPABASE_URL,
 } from '@/lib/tierServer';
 import {
+  averageEmbeddings,
+  blendEmbeddings,
   parseEmbedding,
   rankTargetedQuestions,
 } from '@/lib/insightsEngine';
+import {
+  findSyllabusTopicRow,
+  loadSyllabusTopicEmbeddings,
+  resolveDbChaptersForTopic,
+} from '@/lib/topicEmbeddings';
 
 export const dynamic = 'force-dynamic';
 
@@ -81,19 +88,32 @@ export async function GET(req: NextRequest) {
     const chapter = req.nextUrl.searchParams.get('chapter')?.trim() || '';
     const subject = req.nextUrl.searchParams.get('subject')?.trim() || '';
     const topic = req.nextUrl.searchParams.get('topic')?.trim() || '';
+    const topicId = req.nextUrl.searchParams.get('topicId')?.trim() || '';
     const wrongQidsParam = req.nextUrl.searchParams.get('qids')?.trim() || '';
     const seedWrongQids = wrongQidsParam
       ? wrongQidsParam.split(',').map((s) => s.trim()).filter(Boolean)
       : [];
 
-    // Fetch already-attempted question_ids so targeted practice prioritizes unseen questions
-    const [attRes, actRes, seedRes] = await Promise.all([
+    // Fetch attempt history, seed wrong embeddings, and syllabus_topic_embeddings in parallel
+    const [attRes, actRes, seedRes, topicRows] = await Promise.all([
       db.from('attempts').select('question_id, correct').eq('student_id', user.id).limit(500),
       db.from('user_activity').select('question_id, is_correct').eq('user_id', user.id).limit(500),
       seedWrongQids.length > 0
         ? db.from('jee_mains').select('question_id, embedding').in('question_id', seedWrongQids.slice(0, 15))
         : Promise.resolve({ data: [] }),
+      loadSyllabusTopicEmbeddings(db),
     ]);
+
+    const topicRow = findSyllabusTopicRow({
+      topicRows,
+      topicId,
+      topic,
+      subject,
+      chapter,
+    });
+    const resolvedSubject = subject || topicRow?.subject || '';
+    const resolvedTopicName = topicRow?.topic_name || topic;
+    const topicEmbedding = topicRow?.embedding ?? null;
 
     const seenCorrectIds = new Set<string>();
     const allWrongIds = new Set<string>(seedWrongQids);
@@ -112,19 +132,6 @@ export async function GET(req: NextRequest) {
       if (emb) wrongEmbeddings.push(emb);
     }
 
-    // Fetch chapter candidates (or subject fallback)
-    let query = db.from('jee_mains').select(QUESTION_SELECT).not('correct_option', 'is', null);
-    if (chapter) {
-      query = query.eq('chapter', chapter);
-    } else if (subject) {
-      query = query.ilike('subject', subject);
-    }
-    const { data: candRows, error: candErr } = await query.limit(180);
-
-    if (candErr) {
-      return NextResponse.json({ error: candErr.message }, { status: 500 });
-    }
-
     interface CandidateRow {
       question_id: string;
       question_text?: string | null;
@@ -133,9 +140,70 @@ export async function GET(req: NextRequest) {
       [k: string]: unknown;
     }
 
-    const candidates = (candRows ?? []) as unknown as CandidateRow[];
+    let candidates: CandidateRow[] = [];
 
-    // If no seed embeddings were passed, pull embeddings from any wrong questions inside this chapter
+    // 1. Prefer server-side pgvector HNSW search against jee_mains when topicEmbedding is available
+    const queryVec = blendEmbeddings(topicEmbedding, averageEmbeddings(wrongEmbeddings), 0.62);
+    if (queryVec) {
+      try {
+        const dbChapters = resolveDbChaptersForTopic(chapter || topicRow?.chapter);
+        const { data: rpcRows, error: rpcErr } = await db.rpc('match_questions_by_topic_embedding', {
+          query_embedding: queryVec,
+          match_count: 60,
+          filter_subject: resolvedSubject || null,
+          filter_chapter: dbChapters.length === 1 ? dbChapters[0] : null,
+        });
+        if (!rpcErr && Array.isArray(rpcRows) && rpcRows.length > 0) {
+          candidates = rpcRows as CandidateRow[];
+        }
+      } catch {
+        // RPC optional — fall back seamlessly to direct query + JS cosine ranking
+      }
+    }
+
+    // 2. Direct DB candidate fetch (resolves DB chapter aliases if syllabus unit name differs)
+    if (candidates.length === 0) {
+      const chapterAliases = Array.from(
+        new Set([
+          ...resolveDbChaptersForTopic(chapter),
+          ...resolveDbChaptersForTopic(topicRow?.chapter),
+        ])
+      ).filter(Boolean);
+
+      let query = db.from('jee_mains').select(QUESTION_SELECT).not('correct_option', 'is', null);
+      if (chapterAliases.length === 1) {
+        query = query.eq('chapter', chapterAliases[0]);
+      } else if (chapterAliases.length > 1) {
+        query = query.in('chapter', chapterAliases);
+      } else if (resolvedSubject) {
+        query = query.ilike('subject', resolvedSubject);
+      }
+
+      const { data: candRows, error: candErr } = await query.limit(220);
+      if (candErr) {
+        return NextResponse.json({ error: candErr.message }, { status: 500 });
+      }
+      candidates = (candRows ?? []) as unknown as CandidateRow[];
+
+      // If chapter filter returned too few rows (e.g. syllabus unit label not in DB chapter column),
+      // broaden to subject-level embedding match so semantic search still finds exact topic questions
+      if (candidates.length < 5 && resolvedSubject) {
+        const { data: subjRows } = await db
+          .from('jee_mains')
+          .select(QUESTION_SELECT)
+          .not('correct_option', 'is', null)
+          .ilike('subject', resolvedSubject)
+          .limit(300);
+        if (subjRows && subjRows.length > 0) {
+          const seen = new Set(candidates.map((c) => c.question_id));
+          for (const r of subjRows as unknown as CandidateRow[]) {
+            if (!seen.has(r.question_id)) candidates.push(r);
+          }
+        }
+      }
+    }
+
+    // If no seed embeddings were passed, pull embeddings from any wrong questions in candidates
     if (wrongEmbeddings.length === 0 && allWrongIds.size > 0) {
       for (const c of candidates) {
         if (allWrongIds.has(c.question_id)) {
@@ -149,7 +217,8 @@ export async function GET(req: NextRequest) {
     let ranked = rankTargetedQuestions({
       candidates,
       wrongEmbeddings,
-      topic: topic || null,
+      topicEmbedding,
+      topic: resolvedTopicName || null,
       excludeIds: seenCorrectIds,
       limit: 10,
     });
@@ -158,7 +227,8 @@ export async function GET(req: NextRequest) {
       ranked = rankTargetedQuestions({
         candidates,
         wrongEmbeddings,
-        topic: topic || null,
+        topicEmbedding,
+        topic: resolvedTopicName || null,
         excludeIds: new Set<string>(),
         limit: 10,
       });
@@ -172,9 +242,11 @@ export async function GET(req: NextRequest) {
     });
 
     return NextResponse.json({
-      chapter,
-      subject,
-      topic,
+      chapter: chapter || topicRow?.chapter || '',
+      subject: resolvedSubject,
+      topic: resolvedTopicName,
+      topicId: topicRow?.id ?? (topicId || null),
+      matchedByEmbedding: Boolean(topicEmbedding),
       questions,
     });
   } catch (err) {

@@ -121,6 +121,7 @@ export default function InsightsPage() {
     chapter: string;
     subject: string;
     topic: string;
+    topicId?: string | null;
     qids?: string[];
   }) => {
     const tier = await fetchUserTier(true);
@@ -135,13 +136,16 @@ export default function InsightsPage() {
       subject: params.subject,
       topic: params.topic,
     });
+    if (params.topicId) {
+      qs.set('topicId', params.topicId);
+    }
     if (params.qids && params.qids.length > 0) {
       qs.set('qids', params.qids.slice(0, 10).join(','));
     }
     void track('insights_drill_started', {
       feature: 'insights',
       chapter: params.chapter,
-      metadata: { source: 'insights_page', topic: params.topic },
+      metadata: { source: 'insights_page', topic: params.topic, topic_id: params.topicId ?? undefined },
     });
     router.push(`/insights/practice?${qs.toString()}`);
   };
@@ -295,6 +299,7 @@ export default function InsightsPage() {
                     chapter: data.weakTopics[0].chapter,
                     subject: data.weakTopics[0].subject,
                     topic: data.weakTopics[0].topic,
+                    topicId: data.weakTopics[0].topicId,
                     qids: data.weakTopics[0].wrongQuestionIds,
                   })
                 }
@@ -434,6 +439,7 @@ export default function InsightsPage() {
                           chapter: pat.chapter,
                           subject: pat.subject,
                           topic: pat.topic,
+                          topicId: pat.topicId,
                           qids: pat.sampleQuestionIds,
                         })
                       }
@@ -522,6 +528,7 @@ export default function InsightsPage() {
                         chapter: topic.chapter,
                         subject: topic.subject,
                         topic: topic.topic,
+                        topicId: topic.topicId,
                         qids: topic.wrongQuestionIds,
                       })
                     }
@@ -532,6 +539,7 @@ export default function InsightsPage() {
                           chapter: topic.chapter,
                           subject: topic.subject,
                           topic: topic.topic,
+                          topicId: topic.topicId,
                           qids: topic.wrongQuestionIds,
                         });
                       }

@@ -11,11 +11,14 @@ import {
   buildStudentInsights,
   extractCrowdCorrectPct,
   GUESS_THRESHOLD_SEC,
-  matchQuestionToSyllabusTopic,
   parseEmbedding,
   type EnrichedAttempt,
   type RawAttemptRecord,
 } from '@/lib/insightsEngine';
+import {
+  loadSyllabusTopicEmbeddings,
+  matchQuestionToTopicEmbedding,
+} from '@/lib/topicEmbeddings';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,8 +59,8 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 1. Gather all historical attempts across Rookie features in parallel
-    const [attemptsRes, activityRes, testAttemptsRes, analyticsRes] = await Promise.all([
+    // 1. Gather all historical attempts + syllabus topic embeddings in parallel
+    const [attemptsRes, activityRes, testAttemptsRes, analyticsRes, topicRows] = await Promise.all([
       db
         .from('attempts')
         .select('question_id, correct, time_taken_sec, created_at')
@@ -89,6 +92,7 @@ export async function GET(req: NextRequest) {
         ])
         .order('ts', { ascending: false })
         .limit(600),
+      loadSyllabusTopicEmbeddings(db),
     ]);
 
     const testIds = (testAttemptsRes.data ?? []).map((t) => t.id as string);
@@ -256,7 +260,10 @@ export async function GET(req: NextRequest) {
       const subjectNorm =
         subjectRaw.charAt(0).toUpperCase() + subjectRaw.slice(1).toLowerCase();
 
-      const topicMatch = matchQuestionToSyllabusTopic({
+      const emb = parseEmbedding(qm?.embedding);
+      const topicMatch = matchQuestionToTopicEmbedding({
+        topicRows,
+        questionEmbedding: emb,
         subject: subjectNorm,
         chapter: chapterRaw,
         questionText: qm?.question_text,
@@ -269,8 +276,9 @@ export async function GET(req: NextRequest) {
         chapter: chapterRaw,
         unitName: topicMatch.unitName,
         topic: topicMatch.topic,
+        topicId: topicMatch.topicId,
         isGuessed: sig.timeSec < GUESS_THRESHOLD_SEC,
-        embedding: parseEmbedding(qm?.embedding),
+        embedding: emb,
         crowdCorrectPct: qm ? extractCrowdCorrectPct(qm) : null,
         questionText: qm?.question_text ?? '',
         solutionText: qm?.solution ?? '',
@@ -295,6 +303,7 @@ export async function GET(req: NextRequest) {
                 genuine_accuracy_pct: insights.summary.genuineAccuracyPct,
                 guess_rate_pct: insights.summary.guessRatePct,
                 weak_topics: insights.weakTopics.slice(0, 8).map((t) => ({
+                  topic_id: t.topicId ?? null,
                   chapter: t.chapter,
                   topic: t.shortTopic,
                   mastery_pct: t.masteryPct,
